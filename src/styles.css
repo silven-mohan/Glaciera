@@ -1,0 +1,235 @@
+@import url("https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;600;700&display=swap");
+
+:root {
+  font-family: "Manrope", sans-serif;
+  color: #23343e;
+  background: #dce8ee;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  width: 100%;
+  min-width: 320px;
+  height: 100%;
+  margin: 0;
+}
+body {
+  overflow: hidden;
+}
+
+.app-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #dce8ee;
+}
+
+.effect-controls {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  transform: translateX(-50%);
+}
+
+.effect-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-width: 142px;
+  min-height: 42px;
+  padding: 0 15px;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 999px;
+  color: #31505e;
+  background: rgba(240, 249, 253, 0.72);
+  box-shadow: 0 8px 24px rgba(74, 113, 130, 0.12);
+  cursor: pointer;
+  font:
+    500 0.7rem "DM Mono",
+    monospace;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  backdrop-filter: blur(12px);
+  transition:
+    background 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.effect-toggle:hover {
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 28px rgba(44, 127, 177, 0.2);
+}
+
+.effect-toggle.is-active {
+  color: #eaf8ff;
+  background: rgba(20, 118, 190, 0.82);
+  box-shadow: 0 0 28px rgba(38, 156, 229, 0.42);
+}
+
+.avalanche-toggle {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.58);
+  background: rgba(183, 80, 52, 0.88);
+  box-shadow: 0 8px 24px rgba(94, 39, 29, 0.24);
+}
+
+.avalanche-toggle:hover {
+  background: rgba(207, 89, 55, 0.96);
+  box-shadow: 0 10px 28px rgba(125, 53, 38, 0.34);
+}
+
+.effect-toggle__icon {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.explore-hud {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 10px 15px;
+  border: 1px solid rgba(184, 209, 237, 0.24);
+  border-radius: 999px;
+  color: #dceaff;
+  background: rgba(5, 14, 30, 0.68);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  transform: translateX(-50%);
+  font:
+    500 0.65rem "DM Mono",
+    monospace;
+  text-transform: uppercase;
+  pointer-events: none;
+  backdrop-filter: blur(10px);
+}
+
+.explore-crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  color: rgba(235, 243, 255, 0.88);
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.7);
+  transform: translate(-50%, -50%);
+  font:
+    400 1rem "DM Mono",
+    monospace;
+  pointer-events: none;
+}
+
+.explore-hud__crosshair {
+  color: #ffd37b;
+  font:
+    400 1rem "DM Mono",
+    monospace;
+}
+
+.explore-hud__mobile {
+  display: none;
+}
+
+.touch-explore-pad {
+  position: absolute;
+  bottom: 82px;
+  left: 18px;
+  z-index: 2;
+  display: none;
+  grid-template: repeat(3, 42px) / repeat(3, 42px);
+  gap: 3px;
+  touch-action: none;
+}
+
+.touch-explore-pad button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(212, 229, 248, 0.28);
+  border-radius: 8px;
+  color: #e2efff;
+  background: rgba(8, 20, 38, 0.7);
+  font:
+    1.1rem "DM Mono",
+    monospace;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.touch-explore-pad button:active {
+  background: rgba(74, 117, 168, 0.8);
+}
+.pad-up {
+  grid-area: 1 / 2;
+}
+.pad-left {
+  grid-area: 2 / 1;
+}
+.pad-down {
+  grid-area: 2 / 2;
+}
+.pad-right {
+  grid-area: 2 / 3;
+}
+
+@media (max-width: 600px) {
+  .effect-controls {
+    bottom: 16px;
+    gap: 8px;
+    width: calc(100% - 24px);
+  }
+  .effect-toggle {
+    min-width: 0;
+    min-height: 42px;
+    flex: 1;
+    gap: 4px;
+    padding: 0 5px;
+    font-size: 0.54rem;
+  }
+  .avalanche-toggle {
+    flex: 1.35;
+  }
+  .explore-hud {
+    top: 12px;
+    gap: 7px;
+    padding: 8px 11px;
+    font-size: 0.58rem;
+  }
+  .explore-hud__desktop {
+    display: none;
+  }
+  .explore-hud__mobile {
+    display: inline;
+  }
+  .touch-explore-pad {
+    display: grid;
+    bottom: 72px;
+    left: 12px;
+    grid-template: repeat(3, 38px) / repeat(3, 38px);
+    gap: 2px;
+  }
+}
+
+@media (pointer: coarse) {
+  .touch-explore-pad {
+    display: grid;
+  }
+}
