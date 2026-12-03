@@ -1237,9 +1237,19 @@ export default function FrozenValley({
         const matrices = range.batch.instanceMatrix.array;
         for (let i = 0; i < range.count; i++) {
           const offset = (range.start + i) * 16;
-          matrices[offset] = 0;
-          matrices[offset + 5] = 0;
-          matrices[offset + 10] = 0;
+          // Zeroing only the diagonal leaves off-diagonal Y-rotation entries intact,
+          // flattening the tree into an XZ plane with a zero normal-basis column (NaN
+          // normals that UnrealBloomPass smears across the entire screen).
+          matrices[offset] = 1e-3;
+          matrices[offset + 1] = 0;
+          matrices[offset + 2] = 0;
+          matrices[offset + 4] = 0;
+          matrices[offset + 5] = 1e-3;
+          matrices[offset + 6] = 0;
+          matrices[offset + 8] = 0;
+          matrices[offset + 9] = 0;
+          matrices[offset + 10] = 1e-3;
+          matrices[offset + 13] = -10000;
         }
         range.batch.instanceMatrix.needsUpdate = true;
       });
