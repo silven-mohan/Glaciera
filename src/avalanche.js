@@ -133,8 +133,9 @@ export function createAvalanche(THREE, scene, groundAt, path, options = {}) {
       0.18 * Math.cos(vy * 9.5 + vz * 6.3);
     clastPos.setXYZ(i, vx * fracture * 1.18, vy * fracture * 0.68, vz * fracture);
   }
-  const chunkGeometry = rawClast.toNonIndexed();
-  rawClast.dispose();
+  // Recent three.js icosahedra are already non-indexed; only convert when needed.
+  const chunkGeometry = rawClast.index ? rawClast.toNonIndexed() : rawClast;
+  if (chunkGeometry !== rawClast) rawClast.dispose();
   chunkGeometry.computeVertexNormals();
   chunkGeometry.computeBoundingSphere();
 
@@ -499,6 +500,7 @@ export function createAvalanche(THREE, scene, groundAt, path, options = {}) {
   });
 
   // Reusable transform math objects
+  const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
   const scale = new THREE.Vector3();
@@ -512,6 +514,33 @@ export function createAvalanche(THREE, scene, groundAt, path, options = {}) {
     return 3.4 + 4.8 * u + 6.2 * Math.pow(Math.max(0, u - 0.62) / 0.38, 1.4);
   };
 
+  // Alpha-blended puffs must be drawn back-to-front or distant smoke paints over near smoke.
+  const sortOrder = new Uint16Array(totalBillows);
+  const sortKey = new Float32Array(totalBillows);
+  const tmpCenters = new Float32Array(totalBillows * 3);
+  const tmpParams = new Float32Array(totalBillows * 4);
+  function sortBillows(count, cam) {
+    if (!cam || count < 2) return;
+    for (let i = 0; i < count; i++) {
+      const dx = billowCenters[i * 3] - cam.x;
+      const dy = billowCenters[i * 3 + 1] - cam.y;
+      const dz = billowCenters[i * 3 + 2] - cam.z;
+      sortKey[i] = dx * dx + dy * dy + dz * dz;
+      sortOrder[i] = i;
+    }
+    const order = sortOrder.subarray(0, count);
+    order.sort((a, b) => sortKey[b] - sortKey[a]); // farthest first
+    for (let k = 0; k < count; k++) {
+      const src = order[k];
+      tmpCenters[k * 3] = billowCenters[src * 3];
+      tmpCenters[k * 3 + 1] = billowCenters[src * 3 + 1];
+      tmpCenters[k * 3 + 2] = billowCenters[src * 3 + 2];
+      for (let j = 0; j < 4; j++) tmpParams[k * 4 + j] = billowParams[src * 4 + j];
+    }
+    billowCenters.set(tmpCenters.subarray(0, count * 3));
+    billowParams.set(tmpParams.subarray(0, count * 4));
+  }
+
   function start() {
     if (active) return;
     elapsed = 0;
@@ -523,7 +552,7 @@ export function createAvalanche(THREE, scene, groundAt, path, options = {}) {
     spray.visible = true;
   }
 
-  function update(delta) {
+  function update(delta, cameraPosition) {
     if (!active) return;
     elapsed += Math.min(delta, 0.05);
     billowMaterial.uniforms.uTime.value = elapsed;
@@ -536,11 +565,15 @@ export function createAvalanche(THREE, scene, groundAt, path, options = {}) {
     chunkMaterial.opacity = endFade;
 
     // --- Update Layer A: Angular snow/ice chunks ---
-    let visibleChunks = 0;
+    // Instance slot i ALWAYS belongs to chunk i (its colour is stored per slot), so chunks that
+    // haven't been reached yet get a zero-scale matrix instead of being compacted away.
     for (let i = 0; i < chunkCount; i++) {
       const chunk = chunks[i];
       const distance = front - chunk.lag;
-      if (distance < 0) continue;
+      if (distance < 0) {
+        mass.setMatrixAt(i, hiddenMatrix);
+        continue;
+      }
 
       const along = Math.min(distance, pathLength);
       const settled = Math.max(0, distance - pathLength);
@@ -585,9 +618,9 @@ export function createAvalanche(THREE, scene, groundAt, path, options = {}) {
       rotation.setFromAxisAngle(tumbleAxis, rollAngle);
 
       matrix.compose(position, rotation, scale);
-      mass.setMatrixAt(visibleChunks++, matrix);
+      mass.setMatrixAt(i, matrix);
     }
-    mass.count = visibleChunks;
+    mass.count = chunkCount;
     mass.instanceMatrix.needsUpdate = true;
 
     // --- Update Layer B & C: Basal surge & Towering volumetric snow-smoke billows ---
@@ -679,6 +712,7 @@ export function createAvalanche(THREE, scene, groundAt, path, options = {}) {
       activeBillows++;
     }
 
+    sortBillows(activeBillows, cameraPosition);
     billowGeometry.instanceCount = activeBillows;
     centerAttr.needsUpdate = true;
     paramAttr.needsUpdate = true;
@@ -741,6 +775,7 @@ export function createAvalanche(THREE, scene, groundAt, path, options = {}) {
 
   function dispose() {
     scene.remove(mass, billowMesh, spray);
+    mass.dispose();
     chunkGeometry.dispose();
     chunkMaterial.dispose();
     quadBase.dispose();

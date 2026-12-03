@@ -82,50 +82,19 @@ vec3 stars(vec3 rd, float band){
   }
   return c;
 }
-vec3 winterSky(vec3 r,float band){
-  float hh=clamp(r.y,0.,1.);
-  vec3 zen=vec3(.006,.014,.05), mid=vec3(.025,.06,.15), hor=vec3(.09,.19,.29);
-  vec3 c=mix(hor,mid,smoothstep(0.,.28,hh));
-  c=mix(c,zen,smoothstep(.15,1.,hh));
-  c+=vec3(.02,.05,.06)*exp(-r.y*9.);
-  vec3 mn=normalize(vec3(.35,.75,.45));
-  float md0=dot(r,mn);
-  float milkyBand=exp(-md0*md0*14.);
-  vec2 mp=vec2(r.x+r.y*.5,r.z)*7.;
-  float dust=fbm(mp);
-  c+=vec3(.2,.25,.42)*milkyBand*(.25+.9*dust)*.3;
-  c*=1.-milkyBand*smoothstep(.55,.8,fbm(mp*2.1+3.))*.45;
-  c+=stars(r,band)*smoothstep(0.,.12,r.y);
-  return c+aurora(vec3(0.,.22,-6.7),r)*uAurora;
-}
 float h11(float x){return fract(sin(x*127.1)*43758.5453);}
 float n1(float x){float i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(h11(i),h11(i+1.),f);}
 float mtn(float az){return .02+.05*n1(az*2.2+3.)+.03*n1(az*6.)+.012*n1(az*17.)+.004*n1(az*45.);}
-float snow(vec2 fc){
-  float s=0.;
-  for(int i=0;i<5;i++){
-    float fi=float(i), sc=8.+fi*6.;
-    vec2 p=fc/R.y*sc;
-    p.y+=T*(.16-fi*.025)*sc;
-    p.x+=(sin(T*.35+fi*2.)*.5+T*.02)*sc*.1 + L.x*sc*.5;
-    p.y-=L.y*sc*.5;
-    p+=vec2(fi*13.7,fi*7.3);
-    vec2 id=floor(p), f=fract(p);
-    float r=hw(id);
-    if(r<.3){
-      vec2 c=.25+.5*vec2(hw(id+3.1),hw(id+8.7));
-      c.x+=sin(T*(.8+r*6.)+r*90.)*.12;
-      float rad=.02+.028*hw(id+1.9);
-      s+=smoothstep(rad,rad*.25,length(f-c))*(1.-fi*.14);
-    }
-  }
-  return s;
-}
 vec3 smallStars(vec3 rd){
-  vec2 skyPoint=vec2(atan(rd.x,rd.z),asin(clamp(rd.y,-1.,1.)));
-  vec2 grid=skyPoint*vec2(140.,90.);
-  vec2 cell=floor(grid);
-  vec2 local=fract(grid);
+  // Latitude rows with a cos(latitude)-scaled column count keep cells the same physical size
+  // everywhere; a plain (azimuth, elevation) grid pinches stars into slivers near the zenith.
+  float el=asin(clamp(rd.y,-1.,1.));
+  float gy=el*90.;
+  float row=floor(gy);
+  float cols=max(1.,floor(880.*cos((row+.5)/90.)));
+  float gx=(atan(rd.x,rd.z)/6.2831853+.5)*cols;
+  vec2 cell=vec2(floor(gx),row);
+  vec2 local=vec2(fract(gx),fract(gy));
   float seed=hw(cell+vec2(19.,7.));
   if(seed<.996) return vec3(0.);
   vec2 point=.18+.64*vec2(hw(cell+3.1),hw(cell+8.7));

@@ -27,7 +27,16 @@ function ValleyExperience() {
     if (pressed) event.currentTarget.setPointerCapture(event.pointerId);
   };
 
-  const toggleExplore = () => {
+  const hideBootSplash = () => {
+    const splash = document.getElementById("boot");
+    if (!splash) return;
+    splash.classList.add("is-hidden");
+    setTimeout(() => splash.remove(), 900);
+  };
+
+  const toggleExplore = (event) => {
+    // The button keeps focus after a click; Space (jump) / Enter would then re-activate it.
+    event?.currentTarget?.blur?.();
     if (firstPersonMode) {
       if (document.pointerLockElement) document.exitPointerLock();
       setFirstPersonMode(false);
@@ -49,6 +58,7 @@ function ValleyExperience() {
         avalancheRequest={avalancheRequest}
         firstPersonMode={firstPersonMode}
         onExitExplore={() => setFirstPersonMode(false)}
+        onReady={hideBootSplash}
       />
       {firstPersonMode && (
         <>

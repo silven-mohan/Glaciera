@@ -78,6 +78,10 @@ function createTileableNoiseTexture(THREE, size = 256, seed = 7) {
   return texture;
 }
 
+// The glowing tree must be generated at the same quality as the batched prototype it replaces,
+// otherwise its branch layout / needle count differs from the tree it hides.
+const TREE_QUALITY = 0.42;
+
 export default function FrozenValley({
   snow = false,
   riverGlow = false,
@@ -86,6 +90,7 @@ export default function FrozenValley({
   avalancheRequest = 0,
   firstPersonMode = false,
   onExitExplore = () => {},
+  onReady = () => {},
   treeCount = 150,
   className,
   style,
@@ -106,6 +111,8 @@ export default function FrozenValley({
   avalancheRequestRef.current = avalancheRequest;
   const onExitExploreRef = useRef(onExitExplore);
   onExitExploreRef.current = onExitExplore;
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
 
   useEffect(() => {
     const transition = auroraTransition.current;
@@ -174,7 +181,10 @@ export default function FrozenValley({
     const bloomEnabled =
       new URLSearchParams(window.location.search).get("quality") !== "low" &&
       renderer.capabilities.isWebGL2;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5) * 0.8);
+    // Adaptive resolution: start sharp (scale 1), drop only if the GPU can't keep up.
+    const maxPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+    let renderScale = 1;
+    renderer.setPixelRatio(maxPixelRatio * renderScale);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
@@ -1021,7 +1031,7 @@ export default function FrozenValley({
         prototypeSeed,
         frostLevel,
         snowLevels[Number(snowValue)],
-        0.42,
+        TREE_QUALITY,
       );
       prototype.updateMatrixWorld(true);
       prototype.children.forEach((part) => {
@@ -1092,36 +1102,8 @@ export default function FrozenValley({
         batch.count = batchIndex;
         batch.instanceMatrix.needsUpdate = true;
         if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
-        const baseColors = batch.instanceColor.array.slice();
-        const baseMatrices = batch.instanceMatrix.array.slice();
-        trees.forEach((tree) => {
-          const range = treeBatchRanges.get(tree.index).at(-1);
-          if (range.batch === batch) {
-            range.baseColors = baseColors.slice(
-              range.start * 3,
-              (range.start + range.count) * 3,
-            );
-            range.baseMatrices = baseMatrices.slice(
-              range.start * 16,
-              (range.start + range.count) * 16,
-            );
-            range.normalColors = range.baseColors.slice();
-            const meltAmount = Math.min(
-              0.82,
-              tree.frostLevel * 0.72 + tree.snowLevel * 0.4,
-            );
-            const targetColor =
-              range.role === "foliage"
-                ? new THREE.Color(SP[tree.speciesKey].col)
-                : new THREE.Color(0xb69a76);
-            for (let i = 0; i < range.count; i++) {
-              const color = new THREE.Color()
-                .fromArray(range.baseColors, i * 3)
-                .lerp(targetColor, meltAmount);
-              color.toArray(range.normalColors, i * 3);
-            }
-          }
-        });
+        // One pristine copy per batch (was: one copy per tree, plus an unused colour copy).
+        batch.userData.baseMatrices = batch.instanceMatrix.array.slice();
         scene.add(batch);
       });
     });
@@ -1223,6 +1205,12 @@ export default function FrozenValley({
       lastGlowTreeRequest = glowTreeRequestRef.current,
       lastAvalancheRequest = avalancheRequestRef.current;
     let lastFirstPersonMode = firstPersonModeRef.current;
+    let avalancheShadowTick = 0,
+      frameMsAvg = 16.7,
+      frameCount = 0,
+      scaleCooldownUntil = 0,
+      goodSince = 0,
+      readyFired = false;
     let glowingTree = null,
       glowingTreeModel = null,
       glowingSnowMeshes = [],
@@ -1231,16 +1219,45 @@ export default function FrozenValley({
     const frustum = new THREE.Frustum(),
       projectionView = new THREE.Matrix4(),
       treeCenter = new THREE.Vector3();
-    const resetTreeGlow = () => {
-      if (!glowingTree) return;
-      treeBatchRanges.get(glowingTree.index).forEach((range) => {
+    let originalHidden = false,
+      glowStrengthNow = 0;
+    const restoreTreeInstances = (index) => {
+      treeBatchRanges.get(index).forEach((range) => {
+        const from = range.start * 16,
+          to = (range.start + range.count) * 16;
         range.batch.instanceMatrix.array.set(
-          range.baseMatrices,
-          range.start * 16,
+          range.batch.userData.baseMatrices.subarray(from, to),
+          from,
         );
         range.batch.instanceMatrix.needsUpdate = true;
       });
-      if (glowingTreeModel) scene.remove(glowingTreeModel);
+    };
+    const hideTreeInstances = (index) => {
+      treeBatchRanges.get(index).forEach((range) => {
+        const matrices = range.batch.instanceMatrix.array;
+        for (let i = 0; i < range.count; i++) {
+          const offset = (range.start + i) * 16;
+          matrices[offset] = 0;
+          matrices[offset + 5] = 0;
+          matrices[offset + 10] = 0;
+        }
+        range.batch.instanceMatrix.needsUpdate = true;
+      });
+    };
+    const resetTreeGlow = () => {
+      if (!glowingTree) return;
+      restoreTreeInstances(glowingTree.index);
+      originalHidden = false;
+      glowStrengthNow = 0;
+      if (glowingTreeModel) {
+        scene.remove(glowingTreeModel);
+        // Free what this glow allocated: the trunk geometry is unique per build, and the
+        // instanced parts own GPU instance buffers (their geometries are shared - keep those).
+        glowingTreeModel.traverse((part) => {
+          if (part.isInstancedMesh) part.dispose();
+          else if (part.geometry) part.geometry.dispose();
+        });
+      }
       glowingTreeModel = null;
       glowingSnowMeshes = [];
       glowingTree = null;
@@ -1248,22 +1265,54 @@ export default function FrozenValley({
       glowLight.intensity = 72;
       goldenTreeMaterial.opacity = 0;
       goldenTreeMaterial.emissiveIntensity = 0;
+      goldenTreeMaterial.transparent = true;
+      goldenTreeMaterial.depthWrite = false;
+      goldenTreeMaterial.needsUpdate = true;
       renderer.shadowMap.needsUpdate = true;
     };
     const loop = (now) => {
       frame = requestAnimationFrame(loop);
+      const frameMs = Math.min(now - last, 100);
       const delta = Math.min((now - last) / 1000, 0.05);
       last = now;
+      frameMsAvg += (frameMs - frameMsAvg) * 0.05;
+      if (++frameCount > 90 && now > scaleCooldownUntil) {
+        let next = renderScale;
+        if (frameMsAvg > 24) {
+          next = Math.max(0.6, renderScale - 0.1); // struggling: shed pixels
+          goodSince = 0;
+        } else if (frameMsAvg < 17.5 && renderScale < 1) {
+          goodSince = goodSince || now;
+          if (now - goodSince > 5000) {
+            next = Math.min(1, renderScale + 0.05); // comfortable for 5 s: win some back
+            goodSince = now;
+          }
+        } else goodSince = 0;
+        if (next !== renderScale) {
+          renderScale = next;
+          renderer.setPixelRatio(maxPixelRatio * renderScale);
+          resize();
+          scaleCooldownUntil = now + 1500;
+        }
+      }
       if (flakes.visible) {
-        flakes.position.set(camera.position.x, 0, camera.position.z);
+        // Flakes live in world space and wrap around the camera, so walking through
+        // snow makes it stream past instead of travelling with you.
+        flakes.position.set(0, 0, 0);
         const positionsAttribute = snowGeometry.attributes.position;
         const values = positionsAttribute.array;
+        const box = 140,
+          cx = camera.position.x,
+          cz = camera.position.z;
+        const wrap = (v, c) => c + ((((v - c + box / 2) % box) + box) % box) - box / 2;
         for (let i = 0; i < snowCount; i++) {
           const offset = i * 3;
           let y = values[offset + 1] - delta * (2 + (i % 5) * 0.5);
           if (y < 0) y = 50;
           values[offset + 1] = y;
-          values[offset] += Math.sin(now * 0.0006 + i) * 0.01;
+          // 0.6 u/s == the old 0.01 u/frame at 60 fps, but now frame-rate independent
+          values[offset] = wrap(values[offset] + Math.sin(now * 0.0006 + i) * 0.6 * delta, cx);
+          values[offset + 2] = wrap(values[offset + 2], cz);
         }
         positionsAttribute.needsUpdate = true;
       }
@@ -1271,9 +1320,10 @@ export default function FrozenValley({
       mistMaterials.forEach((material) => {
         material.uniforms.uTime.value = now * 0.001;
       });
-      const auroraTransitionValue = Math.min(
-        1,
+      const auroraTransitionValue = clamp(
         (now - auroraTransition.current.startedAt) / 2500,
+        0,
+        1,
       );
       const easedAuroraTransition =
         auroraTransitionValue *
@@ -1303,10 +1353,14 @@ export default function FrozenValley({
           firstPerson.jumpHeight = 0;
           firstPerson.jumpVelocity = 0;
           camera.position.set(-27, ground(-27, 38) + 1.68, 38);
+          camera.near = 0.12; // 0.5 clips nearby branches/rocks at head height
+          camera.updateProjectionMatrix();
           controls.enabled = false;
           firstPerson.active = true;
         } else {
           firstPerson.active = false;
+          camera.near = 0.5;
+          camera.updateProjectionMatrix();
           controls.enabled = true;
           camera.position.copy(cinematicCamera.position);
           camera.quaternion.copy(cinematicCamera.quaternion);
@@ -1428,7 +1482,7 @@ export default function FrozenValley({
             glowingTree.prototypeSeed,
             glowingTree.frostLevel,
             glowingTree.snowLevel,
-            0.25,
+            TREE_QUALITY,
           );
           const glowAnchor = Math.min(0.14, (glowingTree.slope || 0) * 0.16);
           goldenTree.position.set(
@@ -1458,16 +1512,7 @@ export default function FrozenValley({
           });
           glowingTreeModel = goldenTree;
           scene.add(glowingTreeModel);
-          treeBatchRanges.get(glowingTree.index).forEach((range) => {
-            const matrices = range.batch.instanceMatrix.array;
-            for (let i = 0; i < range.count; i++) {
-              const offset = (range.start + i) * 16;
-              matrices[offset] = 0;
-              matrices[offset + 5] = 0;
-              matrices[offset + 10] = 0;
-            }
-            range.batch.instanceMatrix.needsUpdate = true;
-          });
+          originalHidden = false; // hidden later, once the golden copy is fully opaque
           glowStartedAt = now;
           lastGlowUpdate = 0;
           glowLight.position.set(
@@ -1509,14 +1554,25 @@ export default function FrozenValley({
                 : 1 - ease((elapsed - restoreAt) / restoreMs);
           goldenTreeMaterial.opacity = glowStrength;
           goldenTreeMaterial.emissiveIntensity = glowStrength * 1.45;
+          glowStrengthNow = glowStrength;
+          // Only blend while fading; fully opaque + depthWrite otherwise, so branches
+          // don't draw over each other in arbitrary order.
+          const solid = glowStrength >= 0.999;
+          if (goldenTreeMaterial.transparent === solid) {
+            goldenTreeMaterial.transparent = !solid;
+            goldenTreeMaterial.depthWrite = solid;
+            goldenTreeMaterial.needsUpdate = true;
+          }
+          // Cross-fade: swap the real tree out only when the golden one has fully faded in,
+          // and back in as soon as the restore fade begins.
           if (elapsed >= restoreAt) {
-            treeBatchRanges.get(glowingTree.index).forEach((range) => {
-              range.batch.instanceMatrix.array.set(
-                range.baseMatrices,
-                range.start * 16,
-              );
-              range.batch.instanceMatrix.needsUpdate = true;
-            });
+            if (originalHidden) {
+              restoreTreeInstances(glowingTree.index);
+              originalHidden = false;
+            }
+          } else if (!originalHidden && elapsed >= glowInMs) {
+            hideTreeInstances(glowingTree.index);
+            originalHidden = true;
           }
           glowingSnowMeshes.forEach(({ part, baseMatrices }) => {
             const matrices = part.instanceMatrix.array;
@@ -1543,18 +1599,28 @@ export default function FrozenValley({
         lastAvalancheRequest = avalancheRequestRef.current;
         avalanche.start();
       }
-      avalanche.update(delta);
-      if (avalanche.isActive()) renderer.shadowMap.needsUpdate = true;
+      const avalancheWasActive = avalanche.isActive();
+      avalanche.update(delta, camera.position);
+      // Refresh on the frame the avalanche ENDS too, otherwise the last frame's chunk
+      // shadows stay baked into the (non-auto-updating) shadow map forever.
+      if (avalancheWasActive || avalanche.isActive()) {
+        if (!avalanche.isActive() || (avalancheShadowTick++ & 1) === 0)
+          renderer.shadowMap.needsUpdate = true; // every 2nd frame while running
+      }
       camera.updateMatrixWorld();
       skyMaterial.uniforms.uCamRot.value.setFromMatrix4(camera.matrixWorld);
       skyMaterial.uniforms.uFocal.value =
         0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
       skyMaterial.uniforms.uMoonDir.value.copy(moonlight.position).normalize();
       if (composer) {
-        if (bloomPass) bloomPass.enabled = !glowingTree;
+        if (bloomPass) bloomPass.strength = lerp(0.35, 0.2, glowStrengthNow);
         composer.render();
       } else {
         renderer.render(scene, camera);
+      }
+      if (!readyFired) {
+        readyFired = true;
+        onReadyRef.current?.();
       }
     };
     frame = requestAnimationFrame(loop);
@@ -1620,7 +1686,7 @@ export default function FrozenValley({
         width: "100%",
         height: "100%",
         minHeight: 320,
-        background: "#e9f0f5",
+        background: "#050c18",
         ...style,
       }}
     />

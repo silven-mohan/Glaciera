@@ -3,7 +3,7 @@
 :root {
   font-family: "Manrope", sans-serif;
   color: #23343e;
-  background: #dce8ee;
+  background: #050c18;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
@@ -28,7 +28,7 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #dce8ee;
+  background: #050c18;
 }
 
 .effect-controls {
@@ -191,21 +191,23 @@ body {
 }
 
 @media (max-width: 600px) {
+  /* 6 actions in a 3 x 2 grid: readable labels and ~44px+ tap targets instead of six 48px slivers */
   .effect-controls {
-    bottom: 16px;
-    gap: 8px;
+    bottom: 12px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
     width: calc(100% - 24px);
+    max-width: none;
   }
   .effect-toggle {
     min-width: 0;
-    min-height: 42px;
-    flex: 1;
-    gap: 4px;
-    padding: 0 5px;
-    font-size: 0.54rem;
-  }
-  .avalanche-toggle {
-    flex: 1.35;
+    min-height: 44px;
+    gap: 5px;
+    padding: 4px 6px;
+    font-size: 0.64rem;
+    line-height: 1.15;
+    text-align: center;
   }
   .explore-hud {
     top: 12px;
@@ -213,18 +215,22 @@ body {
     padding: 8px 11px;
     font-size: 0.58rem;
   }
+  .touch-explore-pad {
+    display: grid;
+    bottom: 112px;
+    left: 12px;
+    grid-template: repeat(3, 38px) / repeat(3, 38px);
+    gap: 2px;
+  }
+}
+
+/* Touch devices of any width (tablets) get the touch hint, not the WASD one */
+@media (max-width: 600px), (hover: none) and (pointer: coarse) {
   .explore-hud__desktop {
     display: none;
   }
   .explore-hud__mobile {
     display: inline;
-  }
-  .touch-explore-pad {
-    display: grid;
-    bottom: 72px;
-    left: 12px;
-    grid-template: repeat(3, 38px) / repeat(3, 38px);
-    gap: 2px;
   }
 }
 
