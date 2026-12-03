@@ -132,8 +132,8 @@ void main(){
   col+=stars(rd,band)*vis;
   col+=smallStars(rd)*vis;
   { float md=dot(rd,uMoonDir); float disc=smoothstep(.99965,.99975,md);
-    float halo=pow(max(md,0.),240.)*.30+pow(max(md,0.),20.)*.05;
-    col+=vec3(.86,.93,1.)*(disc*2.4+halo)*vis; }
+    float halo=pow(max(md,0.),240.)*.16+pow(max(md,0.),20.)*.025;
+    col+=vec3(.86,.93,1.)*(disc*1.45+halo)*vis; }
   float seg=floor(T/9.), ph=fract(T/9.);
   if(ph<.09){
     float s=ph/.09;

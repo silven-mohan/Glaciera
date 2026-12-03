@@ -191,21 +191,20 @@ body {
 }
 
 @media (max-width: 600px) {
-  /* 6 actions in a 3 x 2 grid: readable labels and ~44px+ tap targets instead of six 48px slivers */
   .effect-controls {
     bottom: 12px;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
+    display: flex;
+    justify-content: center;
+    gap: 8px;
     width: calc(100% - 24px);
     max-width: none;
   }
   .effect-toggle {
-    min-width: 0;
+    min-width: 112px;
     min-height: 44px;
-    gap: 5px;
-    padding: 4px 6px;
-    font-size: 0.64rem;
+    gap: 6px;
+    padding: 8px 16px;
+    font-size: 0.72rem;
     line-height: 1.15;
     text-align: center;
   }

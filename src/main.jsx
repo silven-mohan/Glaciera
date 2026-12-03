@@ -1,7 +1,9 @@
-import { StrictMode, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import FrozenValley from "./FrozenValley.jsx";
 import "./styles.css";
+
+const TIMED_EFFECT_MS = 45_000;
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
@@ -18,6 +20,55 @@ function ValleyExperience() {
   const [glowTreeRequest, setGlowTreeRequest] = useState(0);
   const [avalancheRequest, setAvalancheRequest] = useState(0);
   const [firstPersonMode, setFirstPersonMode] = useState(false);
+  const effectTimersRef = useRef({});
+
+  useEffect(() => {
+    const timers = effectTimersRef.current;
+    const activateTimed = (key, setter) => {
+      setter(true);
+      if (timers[key]) clearTimeout(timers[key]);
+      timers[key] = setTimeout(() => {
+        setter(false);
+        delete timers[key];
+      }, TIMED_EFFECT_MS);
+    };
+
+    const source = new EventSource("/api/events");
+    const onSceneAction = (event) => {
+      let data;
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      switch (data?.action) {
+        case "avalanche":
+          setAvalancheRequest((request) => request + 1);
+          break;
+        case "aurora":
+          activateTimed("aurora", setShowAurora);
+          break;
+        case "snow":
+          activateTimed("snow", setSnow);
+          break;
+        case "glowTree":
+          setGlowTreeRequest((request) => request + 1);
+          break;
+        case "glowRiver":
+          activateTimed("glowRiver", setRiverGlow);
+          break;
+        default:
+          break;
+      }
+    };
+
+    source.addEventListener("scene-action", onSceneAction);
+    return () => {
+      source.removeEventListener("scene-action", onSceneAction);
+      source.close();
+      Object.values(timers).forEach(clearTimeout);
+    };
+  }, []);
 
   const setMoveKey = (event, code, pressed) => {
     event.preventDefault();
@@ -121,7 +172,7 @@ function ValleyExperience() {
           </div>
         </>
       )}
-      <div className="effect-controls" aria-label="Scene effects">
+      <div className="effect-controls" aria-label="Scene controls">
         <button
           className={`effect-toggle${firstPersonMode ? " is-active" : ""}`}
           type="button"
@@ -132,59 +183,6 @@ function ValleyExperience() {
             ⌖
           </span>
           {firstPersonMode ? "Exit Explore" : "Explore"}
-        </button>
-        <button
-          className={`effect-toggle${riverGlow ? " is-active" : ""}`}
-          type="button"
-          aria-pressed={riverGlow}
-          onClick={() => setRiverGlow((active) => !active)}
-        >
-          <span className="effect-toggle__icon" aria-hidden="true">
-            ✦
-          </span>
-          {riverGlow ? "River Glow On" : "Glow River"}
-        </button>
-        <button
-          className={`effect-toggle${showAurora ? " is-active" : ""}`}
-          type="button"
-          aria-pressed={showAurora}
-          onClick={() => setShowAurora((active) => !active)}
-        >
-          <span className="effect-toggle__icon" aria-hidden="true">
-            ✧
-          </span>
-          {showAurora ? "Hide Aurora" : "Show Aurora"}
-        </button>
-        <button
-          className={`effect-toggle${snow ? " is-active" : ""}`}
-          type="button"
-          aria-pressed={snow}
-          onClick={() => setSnow((active) => !active)}
-        >
-          <span className="effect-toggle__icon" aria-hidden="true">
-            ❄
-          </span>
-          {snow ? "Snow On" : "Snow"}
-        </button>
-        <button
-          className="effect-toggle"
-          type="button"
-          onClick={() => setGlowTreeRequest((request) => request + 1)}
-        >
-          <span className="effect-toggle__icon" aria-hidden="true">
-            ✷
-          </span>
-          Glow a Tree
-        </button>
-        <button
-          className="effect-toggle avalanche-toggle"
-          type="button"
-          onClick={() => setAvalancheRequest((request) => request + 1)}
-        >
-          <span className="effect-toggle__icon" aria-hidden="true">
-            ❄
-          </span>
-          Produce Avalanche
         </button>
       </div>
     </>

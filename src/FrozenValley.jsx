@@ -387,7 +387,7 @@ export default function FrozenValley({
     window.addEventListener("blur", onBlur);
     window.addEventListener("valley-move", onVirtualMove);
     scene.add(new THREE.HemisphereLight(0x7aa0d6, 0x0b1322, 0.33 * lightScale));
-    const moonlight = new THREE.DirectionalLight(0xcbe0ff, 0.72 * lightScale);
+    const moonlight = new THREE.DirectionalLight(0xcbe0ff, 0.36 * lightScale);
     moonlight.position.set(-35, 28, -125);
     moonlight.castShadow = true;
     moonlight.shadow.mapSize.set(4096, 4096);
@@ -416,7 +416,7 @@ export default function FrozenValley({
         uMoon: { value: moonlight.position.clone().normalize() },
       },
       vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `varying vec3 vD; uniform vec3 uMoon; void main(){ float h = clamp(vD.y, 0.0, 1.0); vec3 c = mix(vec3(.04,.09,.16), vec3(.004,.01,.04), smoothstep(0.0,.6,h)); c += vec3(.9,.95,1.) * pow(max(dot(vD,uMoon),1e-4), 400.0) * 40.0; gl_FragColor = vec4(c, 1.0); }`,
+      fragmentShader: `varying vec3 vD; uniform vec3 uMoon; void main(){ float h = clamp(vD.y, 0.0, 1.0); vec3 c = mix(vec3(.04,.09,.16), vec3(.004,.01,.04), smoothstep(0.0,.6,h)); c += vec3(.9,.95,1.) * pow(max(dot(vD,uMoon),1e-4), 400.0) * 14.0; gl_FragColor = vec4(c, 1.0); }`,
     });
     const environmentSphere = new THREE.Mesh(
       new THREE.SphereGeometry(50, 32, 16),
@@ -425,7 +425,7 @@ export default function FrozenValley({
     environmentScene.add(environmentSphere);
     const environmentTarget = pmrem.fromScene(environmentScene, 0.04);
     scene.environment = environmentTarget.texture;
-    scene.environmentIntensity = 0.6;
+    scene.environmentIntensity = 0.42;
     pmrem.dispose();
     environmentSphere.geometry.dispose();
     environmentMaterial.dispose();
