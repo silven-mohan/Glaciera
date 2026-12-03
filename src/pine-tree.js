@@ -158,9 +158,80 @@ function pineTreeSetup(THREE) {
     roughness: 0.95,
   });
   const snowMat = new THREE.MeshStandardMaterial({
-    color: 0xf6fbff,
-    roughness: 0.88,
+    color: 0xffffff,
+    roughness: 0.9,
+    metalness: 0.01,
   });
+  snowMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vPineSnowWorldPos;
+        varying vec3 vPineSnowWorldNormal;`,
+      )
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+        vec4 pSnowPos = vec4(transformed, 1.0);
+        vec3 pSnowNorm = objectNormal;
+        #ifdef USE_INSTANCING
+          pSnowPos = instanceMatrix * pSnowPos;
+          pSnowNorm = mat3(instanceMatrix) * pSnowNorm;
+        #endif
+        vPineSnowWorldPos = (modelMatrix * pSnowPos).xyz;
+        vPineSnowWorldNormal = normalize(mat3(modelMatrix) * pSnowNorm);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vPineSnowWorldPos;
+        varying vec3 vPineSnowWorldNormal;
+        float pSnowHash(vec3 p) {
+          p = fract(p * 0.3183099 + 0.1);
+          p *= 17.0;
+          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }
+        float pSnowNoise(vec3 x) {
+          vec3 i = floor(x);
+          vec3 f = fract(x);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(pSnowHash(i + vec3(0,0,0)), pSnowHash(i + vec3(1,0,0)), f.x),
+                mix(pSnowHash(i + vec3(0,1,0)), pSnowHash(i + vec3(1,1,0)), f.x), f.y),
+            mix(mix(pSnowHash(i + vec3(0,0,1)), pSnowHash(i + vec3(1,0,1)), f.x),
+                mix(pSnowHash(i + vec3(0,1,1)), pSnowHash(i + vec3(1,1,1)), f.x), f.y),
+            f.z
+          );
+        }`,
+      )
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        vec3 pSnN = normalize(vPineSnowWorldNormal);
+        float pPowder = pSnowNoise(vPineSnowWorldPos * 7.5) * 0.65 + pSnowNoise(vPineSnowWorldPos * 19.0) * 0.35;
+        vec3 pUnderSnow = vec3(0.54, 0.68, 0.84);
+        vec3 pTopSnow = vec3(0.92, 0.96, 1.0);
+        diffuseColor.rgb *= mix(pUnderSnow, pTopSnow, smoothstep(-0.25, 0.65, pSnN.y)) * (0.90 + 0.16 * pPowder);
+        vec3 pCell = floor(vPineSnowWorldPos * 32.0);
+        float pGlint = step(0.92, pSnowHash(pCell)) * smoothstep(0.35, 0.9, pSnN.y) * pPowder;
+        diffuseColor.rgb += vec3(0.55, 0.65, 0.80) * pGlint;`,
+      )
+      .replace(
+        "#include <normal_fragment_maps>",
+        `#include <normal_fragment_maps>
+        float pEps = 0.04;
+        float pH0 = pSnowNoise(vPineSnowWorldPos * 14.0);
+        float pHx = pSnowNoise((vPineSnowWorldPos + vec3(pEps, 0.0, 0.0)) * 14.0);
+        float pHy = pSnowNoise((vPineSnowWorldPos + vec3(0.0, pEps, 0.0)) * 14.0);
+        float pHz = pSnowNoise((vPineSnowWorldPos + vec3(0.0, 0.0, pEps)) * 14.0);
+        vec3 pGrad = vec3(pHx - pH0, pHy - pH0, pHz - pH0) / pEps;
+        vec3 pViewGrad = (viewMatrix * vec4(pGrad, 0.0)).xyz;
+        vec3 pBumped = normal - pViewGrad * 0.22;
+        if (dot(pBumped, pBumped) > 1e-6) normal = normalize(pBumped);`,
+      );
+  };
   const coneMat = new THREE.MeshStandardMaterial({
     color: 0x6a4a30,
     roughness: 0.85,
@@ -289,23 +360,32 @@ function pineTreeSetup(THREE) {
       }
   }
 
-  /* Low, irregular caps keep snow in contact with branches instead of reading as spheres. */
+  /* Draped, asymmetric powder-snow mantle that hugs curved pine boughs instead of reading as spheres. */
   function snowGeo() {
-    const g = new THREE.SphereGeometry(1, 10, 5),
+    const g = new THREE.SphereGeometry(1, 14, 8),
       p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i),
         y = p.getY(i),
-        z = p.getZ(i),
-        edge = Math.max(0.08, 1 - y),
-        lump =
-          1 + 0.12 * Math.sin(x * 6.7 + z * 4.9) * Math.cos(y * 5.4 + x * 2.7);
-      p.setXYZ(
-        i,
-        x * lump * (1 - 0.12 * edge),
-        y < 0 ? -0.055 + y * 0.035 : y * (0.58 + 0.12 * lump),
-        z * lump * (1 - 0.12 * edge),
-      );
+        z = p.getZ(i);
+      const r2 = Math.min(1, x * x + z * z);
+      const taper = 1 - 0.24 * z;
+      const ruffle =
+        1 +
+        0.22 * Math.sin(x * 5.7 + z * 3.9) * Math.cos(z * 4.7 - x * 3.1) +
+        0.1 * Math.sin(x * 11.3 - z * 9.1);
+      const lump =
+        1 +
+        0.24 * Math.sin(x * 4.3 + z * 3.1) * Math.cos(y * 3.7 - z * 2.4) +
+        0.13 * Math.sin(z * 8.3 - x * 6.7);
+      const drape = -0.28 * x * x - 0.1 * z * z;
+      const nx = x * taper * ruffle * (1 - 0.08 * r2);
+      const nz = z * (1 + 0.12 * Math.sin(x * 6.1 + z * 4.3));
+      const ny =
+        y < 0
+          ? y * 0.1 + drape * 0.95
+          : Math.pow(y, 0.76) * (0.42 + 0.17 * lump) + drape * 0.6;
+      p.setXYZ(i, nx, ny, nz);
     }
     g.computeVertexNormals();
     return g;
@@ -388,7 +468,7 @@ function pineTreeSetup(THREE) {
     const rootCount = 5 + (R() < 0.55 ? 1 : 0) + (H > 11 ? 1 : 0);
     const rootBaseAngle = R() * 6.283;
     const rootCol = () => {
-      const c = lo.clone().lerp(ICE, frost * 0.22);
+      const c = lo.clone().lerp(ICE, frost * 0.25 + snow * 0.32);
       return [c.r, c.g, c.b];
     };
     for (let ri = 0; ri < rootCount; ri++) {
@@ -472,20 +552,39 @@ function pineTreeSetup(THREE) {
       }
     }
     const patch = (p) =>
-      0.5 + 0.5 * Math.sin(p.x * 2.1 + p.z * 1.7 + p.y * 0.9 + seed);
-    function addSnow(p, sx, sy, sz, yaw, pr) {
-      if (snow <= 0 || blobs.length > 9000 || R() > q * 0.6) return;
-      const cov = Math.min(1, snow * (0.55 + 0.7 * patch(p)) * pr * 1.5);
+      0.5 +
+      0.32 * Math.sin(p.x * 2.1 + p.z * 1.7 + p.y * 0.9 + seed) +
+      0.18 * Math.cos(p.x * 4.7 - p.z * 3.9 + seed * 1.7);
+    const snowBasis = new THREE.Matrix4(),
+      snowRight = new THREE.Vector3(),
+      snowUp = new THREE.Vector3(),
+      snowFwd = new THREE.Vector3(),
+      snowQuat = new THREE.Quaternion(),
+      snowRoll = new THREE.Quaternion();
+    function addSnow(p, dir, sx, sy, sz, pr) {
+      if (snow <= 0 || blobs.length > 7500) return;
+      const slopeHold = sstep(-0.78, 0.25, dir.y);
+      const cov = Math.min(1, snow * (0.5 + 0.72 * patch(p)) * pr * slopeHold * 1.45);
       if (R() > cov) return;
-      const k = 0.55 + 0.55 * snow,
-        dep = Math.max(0, (snow - 0.15) / 0.85);
-      blobs.push({ p, s: [sx * k, sy * (0.5 + 1.3 * dep), sz * k * 1.1], yaw });
-      if (dep > 0.35)
-        blobs.push({
-          p: p.clone().add(new V(0, sy * dep * 0.6, 0)),
-          s: [sx * k * 0.7, sy * dep * 0.9, sz * k * 0.7],
-          yaw: yaw + (R() - 0.5) * 0.6,
-        });
+      snowFwd.set(dir.x, dir.y * 0.82, dir.z);
+      if (snowFwd.lengthSq() < 1e-5) snowFwd.set(0, 0, 1);
+      snowFwd.normalize();
+      snowRight.crossVectors(Y, snowFwd);
+      if (snowRight.lengthSq() < 1e-5) snowRight.set(1, 0, 0);
+      snowRight.normalize();
+      snowUp.crossVectors(snowFwd, snowRight).normalize();
+      snowBasis.makeBasis(snowRight, snowUp, snowFwd);
+      snowQuat.setFromRotationMatrix(snowBasis);
+      snowRoll.setFromAxisAngle(snowFwd, (R() - 0.5) * 0.26);
+      snowQuat.premultiply(snowRoll);
+
+      const k = (0.62 + 0.52 * snow) * (0.85 + 0.3 * R()),
+        dep = Math.max(0.08, (snow - 0.1) / 0.9);
+      blobs.push({
+        p,
+        q: [snowQuat.x, snowQuat.y, snowQuat.z, snowQuat.w],
+        s: [sx * k, sy * (0.48 + 0.95 * dep), sz * k],
+      });
     }
     const y0 = Math.max(0.18 * H, H * sp.clear * lerp(0.58, 1.0, sstep(3, 28, H))),
       span = up - y0;
@@ -543,16 +642,23 @@ function pineTreeSetup(THREE) {
             const sz = Math.min(Ln * 4, Lt * 1.1);
             brush(c, dd, sz, sp.dens);
             brush(b, dd, Ln * 2, sp.dens * 0.6);
+            const twigReach = Math.max(0.06, Lt * 0.46);
+            const twigSnowW = Math.max(sz * 0.34, Ln * 1.18);
             addSnow(
-              c
-                .clone()
-                .addScaledVector(dd, -sz * 0.4)
-                .add(new V(0, sz * 0.3, 0)),
-              sz * 0.9,
-              sz * 0.3,
-              sz * 0.7,
-              -ta,
-              Math.max(0, 1 - Math.abs(te) * 1.2),
+              b.clone().add(new V(0, rad[k] * 0.28 + Ln * 0.12, 0)),
+              dd,
+              twigSnowW * 0.86,
+              twigSnowW * 0.28,
+              twigReach * 0.98,
+              0.78 * sstep(0.1, 0.9, 1 - u * 0.25),
+            );
+            addSnow(
+              b.clone().lerp(c, 0.55).add(new V(0, Ln * 0.1, 0)),
+              dd,
+              twigSnowW * 0.72,
+              twigSnowW * 0.24,
+              twigReach * 1.05,
+              0.88,
             );
           }
         if (k >= 2 && k < K)
@@ -562,27 +668,39 @@ function pineTreeSetup(THREE) {
             Ln * 2.6,
             sp.dens * 0.9,
           );
+        const segDir = pts[k].clone().sub(pts[k - 1]).normalize();
+        const segLen = L / K;
+        const tipTaper = 1 - 0.34 * f;
+        const boughW = (Math.max(L * 0.068, Ln * 1.4) + 0.018) * tipTaper;
+        const mantleMid = pts[k - 1].clone().lerp(pts[k], 0.56);
         addSnow(
-          pts[k].clone().add(new V(0, rad[k] + 0.02, 0)),
-          (L / K) * 0.8,
-          0.025 + L * 0.02,
-          Math.max(L * 0.07, Ln * 1.6) + 0.03,
-          -az,
-          Math.max(0, 1 - Math.abs(es[k - 1]) * 1.2),
+          mantleMid.add(new V(0, rad[k] * 0.45 + Ln * 0.14, 0)),
+          segDir,
+          boughW,
+          0.016 + boughW * 0.23,
+          segLen * 0.95,
+          0.95 * (0.65 + 0.35 * f),
         );
+        if (k >= 3) {
+          addSnow(
+            pts[k].clone().add(new V(0, rad[k] * 0.4 + Ln * 0.12, 0)),
+            segDir,
+            boughW * 0.86,
+            0.015 + boughW * 0.2,
+            segLen * 0.78,
+            0.82,
+          );
+        }
       }
       const sz = Math.min(Ln * 3.4, L * 0.5);
       brush(p, d, sz, sp.dens * 1.6);
       addSnow(
-        p
-          .clone()
-          .addScaledVector(d, -sz * 0.4)
-          .add(new V(0, sz * 0.3, 0)),
-        sz,
-        sz * 0.32,
-        sz * 0.8,
-        -az,
-        1,
+        p.clone().addScaledVector(d, -sz * 0.36).add(new V(0, Ln * 0.12, 0)),
+        d,
+        sz * 0.54,
+        sz * 0.18,
+        sz * 0.82,
+        0.92,
       );
       if (u > 0.45 && R() < m * 0.55 * prB) {
         const cl = sp.cone * (0.8 + 0.4 * R());
@@ -620,6 +738,14 @@ function pineTreeSetup(THREE) {
     }
     const top = tr(up);
     brush(top, Y, Ln * 3, sp.dens * 2.5);
+    addSnow(
+      top.clone().add(new V(0, Ln * 0.35, 0)),
+      new V(0.25, 0.35, 0.9).normalize(),
+      Ln * 1.4,
+      Ln * 0.65,
+      Ln * 1.4,
+      1,
+    );
     /* assemble meshes */
     const bg = new THREE.BufferGeometry();
     bg.setAttribute("position", new THREE.Float32BufferAttribute(G.p, 3));
@@ -649,14 +775,10 @@ function pineTreeSetup(THREE) {
       col
         .copy(c0)
         .offsetHSL((R() - 0.5) * 0.03, (R() - 0.5) * 0.08, (R() - 0.5) * 0.07);
-      col.lerp(
-        ICE,
-        Math.min(
-          0.9,
-          frost * (0.6 + 0.3 * R()) +
-            snow * 0.45 * Math.max(0, t.d.y) * (0.4 + 0.6 * R()),
-        ),
-      );
+      const dustWeight =
+        frost * (0.55 + 0.32 * R()) +
+        snow * (0.08 + 0.78 * Math.max(0, t.d.y)) * (0.4 + 0.6 * patch(t.p));
+      col.lerp(ICE, Math.min(0.92, dustWeight));
       im.setColorAt(i, col);
     });
     im.userData.pinePart = "foliage";
@@ -669,7 +791,7 @@ function pineTreeSetup(THREE) {
         blobs.length,
       );
       blobs.forEach((b, i) => {
-        Q.setFromAxisAngle(Y, b.yaw);
+        Q.set(b.q[0], b.q[1], b.q[2], b.q[3]);
         S.set(b.s[0], b.s[1], b.s[2]);
         M.compose(b.p, Q, S);
         sm.setMatrixAt(i, M);

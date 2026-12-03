@@ -237,7 +237,7 @@ export function createFrozenRiver(
         vec2 rough = (vec2(rVnoise(P.xz * 9.0), rVnoise(P.xz * 9.0 + 31.7)) - 0.5) * 0.05 * (0.3 + frosty);
         vec3 N = normalize(vec3(c.tilt.x + rough.x, 1.0, c.tilt.y + rough.y));
         float ndv = clamp(dot(N, V), 0.0, 1.0);
-        float F = 0.06 + 0.94 * pow(max(1.0 - ndv, 0.0), 4.0);
+        float F = 0.06 + 0.94 * pow(max(1.0 - ndv, 1e-4), 4.0);
 
         vec2 suv = vec2(1.0 - gl_FragCoord.x / uScreen.x, gl_FragCoord.y / uScreen.y)
                  + vec2(-N.x, N.z) * 0.30;
@@ -303,7 +303,7 @@ export function createFrozenRiver(
         a = mix(a, 1.0, fogFactor);
 
         if (uLinearOutput < 0.5) {
-          rgb = pow(acesToneMap(rgb * 1.15), vec3(1.0 / 2.2));
+          rgb = pow(max(acesToneMap(rgb * 1.15), vec3(1e-4)), vec3(1.0 / 2.2));
         }
 
         gl_FragColor = vec4(rgb, a);
@@ -381,7 +381,7 @@ export function createFrozenRiver(
         a *= a;
         vec3 col = vC * a * vA;
         if (uLinearOutput < 0.5) {
-          col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+          col = pow(max(clamp(col, 0.0, 1.0), vec3(1e-4)), vec3(1.0 / 2.2));
         }
         gl_FragColor = vec4(col, 1.0);
       }
@@ -416,7 +416,7 @@ export function createFrozenRiver(
         ${RIVER_GLSL_COMMON}
         float rBedHeight(vec2 xz) {
           vec4 pv = rVoro(xz * 1.1);
-          float pebbleH = pow(1.0 - clamp(pv.x / 0.55, 0.0, 1.0), 0.6);
+          float pebbleH = pow(max(1.0 - clamp(pv.x / 0.55, 0.0, 1.0), 1e-4), 0.6);
           float gapMask = smoothstep(0.38, 0.55, pv.x);
           return pebbleH * 0.10 * (1.0 - gapMask * 0.6);
         }`,
@@ -461,21 +461,22 @@ export function createFrozenRiver(
       .replace(
         "#include <normal_fragment_maps>",
         `#include <normal_fragment_maps>
+        float rPebbleAtt = exp(-rDistToCam * 0.025) * rGb;
+        float rH = rBedHeight(vTerrainWorldPos.xz) * rPebbleAtt;
+        vec3 rDpdx = dFdx(vTerrainWorldPos);
+        vec3 rDpdy = dFdy(vTerrainWorldPos);
+        float rDhdx = dFdx(rH);
+        float rDhdy = dFdy(rH);
         if (rGb > 0.01) {
-          float rPebbleAtt = exp(-rDistToCam * 0.025) * rGb;
-          float rH = rBedHeight(vTerrainWorldPos.xz) * rPebbleAtt;
-          vec3 rDpdx = dFdx(vTerrainWorldPos);
-          vec3 rDpdy = dFdy(vTerrainWorldPos);
-          float rDhdx = dFdx(rH);
-          float rDhdy = dFdy(rH);
           vec3 rWorldN = normalize(vTerrainWorldNormal);
           vec3 r1 = cross(rDpdy, rWorldN);
           vec3 r2 = cross(rWorldN, rDpdx);
           float rDet = dot(rDpdx, r1);
-          if (abs(rDet) > 1e-8) {
+          if (abs(rDet) > 1e-5) {
             vec3 rGradW = sign(rDet) * (rDhdx * r1 + rDhdy * r2) / abs(rDet);
             vec3 rViewBump = (viewMatrix * vec4(rGradW, 0.0)).xyz;
-            normal = normalize(normal - rViewBump);
+            vec3 rBumped = normal - rViewBump;
+            if (dot(rBumped, rBumped) > 1e-6) normal = normalize(rBumped);
           }
         }`,
       )
