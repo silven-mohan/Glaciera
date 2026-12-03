@@ -276,12 +276,17 @@ export function createAlpineHeight() {
 
     // River channel carving & subtle raised snowbank shoreline
     const bankDistance = Math.abs(x - channelCenter);
-    const channelBlend = smooth(channelWidth - 2.6, channelWidth + 2.2, bankDistance);
+    const channelBlend = smooth(channelWidth - 0.8, channelWidth + 1.8, bankDistance);
     const shoreline =
-      0.46 *
+      0.42 *
       Math.exp(-Math.pow((bankDistance - (channelWidth + 2.5)) / 1.9, 2)) *
       (0.8 + 0.4 * fbm(x * 0.12, z * 0.12, 2, 73));
-    const riverBed = -2.6 + 0.35 * fbm(x * 0.15, z * 0.15, 2, 19);
+    const channelU = Math.min(1, bankDistance / channelWidth);
+    const bedProfile = 1 - channelU * channelU;
+    const riverBed =
+      -1.95 * bedProfile +
+      (fbm(x * 0.9, z * 0.9, 3, 19) - 0.4) * 0.32 * bedProfile +
+      (fbm(x * 0.15, z * 0.15, 2, 29) - 0.4) * 0.42 * bedProfile;
     const signedBank = bankDistance - channelWidth;
     const edgeGuard = smooth(0, 12, signedBank + 4);
     return mix(riverBed, terrain, channelBlend) + shoreline * (1 - 0.5 * edgeGuard);

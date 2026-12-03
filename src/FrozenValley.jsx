@@ -14,6 +14,7 @@ import {
   riverHalfWidthAt,
 } from "./alpine-terrain.js";
 import { createAvalanche } from "./avalanche.js";
+import { createFrozenRiver } from "./frozen-river.js";
 
 function createTileableNoiseTexture(THREE, size = 256, seed = 7) {
   const data = new Uint8Array(size * size * 4);
@@ -258,11 +259,23 @@ export default function FrozenValley({
         request?.catch?.(() => {});
       }
     };
+    let river = null;
+    let riverClickStart = null;
     const onCanvasPointerDown = (event) => {
+      if (!firstPersonModeRef.current) {
+        if (event.button === 0) {
+          riverClickStart = {
+            id: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            t: performance.now(),
+          };
+        }
+        return;
+      }
       if (
-        !firstPersonModeRef.current ||
-        (event.pointerType !== "touch" &&
-          document.pointerLockElement === renderer.domElement)
+        event.pointerType !== "touch" &&
+        document.pointerLockElement === renderer.domElement
       )
         return;
       firstPerson.touchPoint = {
@@ -289,6 +302,20 @@ export default function FrozenValley({
     const onCanvasPointerUp = (event) => {
       if (firstPerson.touchPoint?.id === event.pointerId)
         firstPerson.touchPoint = null;
+      if (
+        river &&
+        !firstPersonModeRef.current &&
+        riverClickStart &&
+        riverClickStart.id === event.pointerId &&
+        Math.hypot(
+          event.clientX - riverClickStart.x,
+          event.clientY - riverClickStart.y,
+        ) < 8 &&
+        performance.now() - riverClickStart.t < 500
+      ) {
+        river.handleClick(event.clientX, event.clientY, camera);
+      }
+      if (riverClickStart?.id === event.pointerId) riverClickStart = null;
     };
     const onMouseMove = (event) => {
       if (
@@ -389,7 +416,7 @@ export default function FrozenValley({
         uMoon: { value: moonlight.position.clone().normalize() },
       },
       vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `varying vec3 vD; uniform vec3 uMoon; void main(){ float h = clamp(vD.y, 0.0, 1.0); vec3 c = mix(vec3(.04,.09,.16), vec3(.004,.01,.04), smoothstep(0.0,.6,h)); c += vec3(.9,.95,1.) * pow(max(dot(vD,uMoon),0.0), 400.0) * 40.0; gl_FragColor = vec4(c, 1.0); }`,
+      fragmentShader: `varying vec3 vD; uniform vec3 uMoon; void main(){ float h = clamp(vD.y, 0.0, 1.0); vec3 c = mix(vec3(.04,.09,.16), vec3(.004,.01,.04), smoothstep(0.0,.6,h)); c += vec3(.9,.95,1.) * pow(max(dot(vD,uMoon),1e-4), 400.0) * 40.0; gl_FragColor = vec4(c, 1.0); }`,
     });
     const environmentSphere = new THREE.Mesh(
       new THREE.SphereGeometry(50, 32, 16),
@@ -402,6 +429,20 @@ export default function FrozenValley({
     pmrem.dispose();
     environmentSphere.geometry.dispose();
     environmentMaterial.dispose();
+
+    const waterWidth = 120,
+      waterDepth = 650,
+      waterCenterZ = -227.5;
+    river = createFrozenRiver(THREE, scene, renderer, {
+      riverCenterAt: meander,
+      riverHalfWidthAt: lakeW,
+      fog: scene.fog,
+      bloomEnabled,
+      waterWidth,
+      waterDepth,
+      waterCenterZ,
+    });
+    river.setAwake(riverGlow);
 
     const terrainWidth = 700,
       terrainDepth = 650,
@@ -622,14 +663,14 @@ export default function FrozenValley({
             tHash3(tCell + 5.1) * 0.6 + 0.4,
             tHash3(tCell + 9.3) - 0.5
           ));
-          float tGlint = pow(max(dot(tFacet, normalize(uMoonDir + tViewW)), 0.0), 500.0);
+          float tGlint = pow(max(dot(tFacet, normalize(uMoonDir + tViewW)), 1e-4), 500.0);
           float tSpark = step(0.9, tSparkSeed) * tGlint * (1.0 - tRockMask) * smoothstep(0.55, 0.95, tN.y);
           diffuseColor.rgb += vec3(2.2, 2.6, 3.2) * tSpark;`,
         )
         .replace(
           "#include <emissivemap_fragment>",
           `#include <emissivemap_fragment>
-          float tFres = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.0);
+          float tFres = pow(max(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 1e-4), 3.0);
           totalEmissiveRadiance += vec3(0.04, 0.09, 0.17) * tFres * (1.0 - tRockMask);`,
         )
         .replace(
@@ -654,6 +695,7 @@ export default function FrozenValley({
           vec3 tViewGrad = (viewMatrix * vec4(tGrad, 0.0)).xyz;
           normal = normalize(normal - tViewGrad * tBumpStrength);`,
         );
+      river.bindTerrainRiverShader(shader);
     };
     const terrain = new THREE.Mesh(terrainGeometry, terrainMaterial);
     terrain.receiveShadow = true;
@@ -688,6 +730,8 @@ export default function FrozenValley({
       color: 0xc9daec,
       roughness: 0.9,
     });
+    river.attachBankGlow(bankRockMaterial);
+    river.attachBankGlow(bankSnowMaterial);
     const bankRockMatrices = [],
       bankRockColors = [],
       bankSnowMatrices = [];
@@ -798,115 +842,6 @@ export default function FrozenValley({
     bankSnow.receiveShadow = true;
     scene.add(bankSnow);
 
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 1024;
-    const context = canvas.getContext("2d");
-    const crackCanvas = document.createElement("canvas");
-    crackCanvas.width = crackCanvas.height = 1024;
-    const crackContext = crackCanvas.getContext("2d");
-    context.fillStyle = "#d6ebf6";
-    context.fillRect(0, 0, 1024, 1024);
-    for (let i = 0; i < 260; i++) {
-      const x = Math.random() * 1024,
-        y = Math.random() * 1024,
-        radius = 20 + Math.random() * 90;
-      const gradient = context.createRadialGradient(x, y, 0, x, y, radius);
-      gradient.addColorStop(
-        0,
-        Math.random() < 0.5 ? "rgba(255,255,255,.5)" : "rgba(150,200,228,.35)",
-      );
-      gradient.addColorStop(1, "rgba(255,255,255,0)");
-      context.fillStyle = gradient;
-      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-    }
-    const crack = (x, y, angle, length, width) => {
-      if (length < 14) return;
-      const endX = x + Math.cos(angle) * length,
-        endY = y + Math.sin(angle) * length;
-      [context, crackContext].forEach((target) => {
-        target.beginPath();
-        target.moveTo(x, y);
-        target.lineTo(endX, endY);
-        target.lineWidth = width;
-        target.stroke();
-      });
-      crack(
-        endX,
-        endY,
-        angle + (Math.random() - 0.5) * 0.8,
-        length * 0.75,
-        width * 0.8,
-      );
-      if (Math.random() < 0.4)
-        crack(
-          endX,
-          endY,
-          angle + (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.6),
-          length * 0.6,
-          width * 0.7,
-        );
-    };
-    context.strokeStyle = "rgba(255,255,255,.85)";
-    crackContext.strokeStyle = "rgba(255,255,255,1)";
-    for (let i = 0; i < 14; i++)
-      crack(
-        Math.random() * 1024,
-        Math.random() * 1024,
-        Math.random() * 6.28,
-        90 + Math.random() * 80,
-        2.2,
-      );
-    context.strokeStyle = "rgba(110,165,195,.45)";
-    crackContext.strokeStyle = "rgba(255,255,255,.9)";
-    for (let i = 0; i < 10; i++)
-      crack(
-        Math.random() * 1024,
-        Math.random() * 1024,
-        Math.random() * 6.28,
-        70 + Math.random() * 80,
-        1.4,
-      );
-    const lakeTexture = new THREE.CanvasTexture(canvas);
-    const crackTexture = new THREE.CanvasTexture(crackCanvas);
-    lakeTexture.wrapS = lakeTexture.wrapT = THREE.RepeatWrapping;
-    const waterWidth = 120,
-      waterDepth = 650,
-      waterTileSize = 44;
-    lakeTexture.repeat.set(waterWidth / waterTileSize, waterDepth / waterTileSize);
-    lakeTexture.anisotropy = 8;
-    crackTexture.wrapS = crackTexture.wrapT = THREE.RepeatWrapping;
-    crackTexture.repeat.set(waterWidth / waterTileSize, waterDepth / waterTileSize);
-    crackTexture.anisotropy = 8;
-    if ("colorSpace" in lakeTexture)
-      lakeTexture.colorSpace = THREE.SRGBColorSpace;
-    if ("colorSpace" in crackTexture)
-      crackTexture.colorSpace = THREE.SRGBColorSpace;
-    const waterMaterial = new THREE.MeshPhysicalMaterial({
-      color: 0xa3bedb,
-      map: lakeTexture,
-      emissiveMap: crackTexture,
-      emissive: 0x10284a,
-      emissiveIntensity: riverGlow ? 3.2 : 0.28,
-      roughness: 0.18,
-      metalness: 0.14,
-      clearcoat: 1,
-      clearcoatRoughness: 0.12,
-      bumpMap: crackTexture,
-      bumpScale: 2,
-      ior: 1.31,
-      transparent: true,
-      opacity: 0.76,
-      depthWrite: false,
-    });
-    const water = new THREE.Mesh(
-      new THREE.PlaneGeometry(waterWidth, waterDepth),
-      waterMaterial,
-    );
-    water.position.set(0, 0, -227.5);
-    water.rotation.x = -Math.PI / 2;
-    water.receiveShadow = true;
-    scene.add(water);
-
     const mistTexture = createTileableNoiseTexture(THREE, 256, 31);
     const mistBaseMaterial = new THREE.ShaderMaterial({
       transparent: true,
@@ -921,6 +856,7 @@ export default function FrozenValley({
       fragmentShader: `uniform sampler2D uNoise; uniform float uTime, uLayer, uLinearOutput; varying vec3 vW; void main(){ float rc = sin(vW.z*.06)*5. + sin(vW.z*.13)*2.; float hw = 9. + 11.*smoothstep(-5.,40.,vW.z); float across = 1. - smoothstep(.6, 1.9, abs(vW.x-rc)/hw); vec2 uv = vW.xz*.012 + vec2(uTime*.004*(1.+uLayer), uLayer*.37); float n = texture2D(uNoise, uv).r*.65 + texture2D(uNoise, uv*2.7+.3).r*.35; float a = smoothstep(.42,.72,n)*across*.11; vec3 c = vec3(.42,.55,.70); c = mix(c, pow(max(c,0.), vec3(2.2)), uLinearOutput); gl_FragColor = vec4(c,a); }`,
     });
     const mistMaterials = [];
+    const mistMeshes = [];
     [0.5, 1.3, 2.3].forEach((y, layer) => {
       const material = mistBaseMaterial.clone();
       material.uniforms.uNoise.value = mistTexture;
@@ -930,10 +866,11 @@ export default function FrozenValley({
         material,
       );
       mist.rotation.x = -Math.PI / 2;
-      mist.position.set(0, y, -227.5);
+      mist.position.set(0, y, waterCenterZ);
       mist.renderOrder = 2;
       scene.add(mist);
       mistMaterials.push(material);
+      mistMeshes.push(mist);
     });
 
     const spots = [];
@@ -1108,8 +1045,7 @@ export default function FrozenValley({
       });
     });
     const treeRecords = [...variants.values()].flat();
-    const glowLight = new THREE.PointLight(0xffc45b, 72, 22, 2);
-    glowLight.visible = false;
+    const glowLight = new THREE.PointLight(0xffc45b, 0, 22, 2);
     scene.add(glowLight);
     const goldenTreeMaterial = new THREE.MeshStandardMaterial({
       color: 0xffc13b,
@@ -1161,7 +1097,7 @@ export default function FrozenValley({
     flakes.visible = snow;
     flakes.frustumCulled = false;
     scene.add(flakes);
-    api.current = { controls, flakes, waterMaterial, skyMaterial, avalanche };
+    api.current = { controls, flakes, river, skyMaterial, avalanche };
 
     const composer = bloomEnabled
       ? new EffectComposer(
@@ -1196,6 +1132,7 @@ export default function FrozenValley({
         renderer.domElement.width,
         renderer.domElement.height,
       );
+      river.setSize(width, heightValue);
     };
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(mount);
@@ -1215,7 +1152,8 @@ export default function FrozenValley({
       glowingTreeModel = null,
       glowingSnowMeshes = [],
       glowStartedAt = 0,
-      lastGlowUpdate = 0;
+      lastGlowUpdate = 0,
+      lastGlowShadowUpdate = 0;
     const frustum = new THREE.Frustum(),
       projectionView = new THREE.Matrix4(),
       treeCenter = new THREE.Vector3();
@@ -1271,8 +1209,7 @@ export default function FrozenValley({
       glowingTreeModel = null;
       glowingSnowMeshes = [];
       glowingTree = null;
-      glowLight.visible = false;
-      glowLight.intensity = 72;
+      glowLight.intensity = 0;
       goldenTreeMaterial.opacity = 0;
       goldenTreeMaterial.emissiveIntensity = 0;
       goldenTreeMaterial.transparent = true;
@@ -1345,11 +1282,7 @@ export default function FrozenValley({
         (transition.to - transition.from) * easedAuroraTransition;
       skyMaterial.uniforms.uAurora.value = transition.progress;
       auroraLight.intensity = 0.45 * lightScale * transition.progress;
-      waterMaterial.emissive.setRGB(
-        0.06,
-        0.16 + 0.12 * transition.progress,
-        0.29,
-      );
+      river.update(delta, now * 0.001);
       const wantsFirstPerson = firstPersonModeRef.current;
       if (wantsFirstPerson !== lastFirstPersonMode) {
         lastFirstPersonMode = wantsFirstPerson;
@@ -1525,12 +1458,13 @@ export default function FrozenValley({
           originalHidden = false; // hidden later, once the golden copy is fully opaque
           glowStartedAt = now;
           lastGlowUpdate = 0;
+          lastGlowShadowUpdate = 0;
           glowLight.position.set(
             glowingTree.x,
             glowingTree.h + glowingTree.height * glowingTree.s * 0.68,
             glowingTree.z,
           );
-          glowLight.visible = true;
+          glowLight.intensity = 0;
         }
       }
       if (glowingTree) {
@@ -1563,7 +1497,7 @@ export default function FrozenValley({
                 ? 1
                 : 1 - ease((elapsed - restoreAt) / restoreMs);
           goldenTreeMaterial.opacity = glowStrength;
-          goldenTreeMaterial.emissiveIntensity = glowStrength * 1.45;
+          goldenTreeMaterial.emissiveIntensity = glowStrength * 1.25;
           glowStrengthNow = glowStrength;
           // Only blend while fading; fully opaque + depthWrite otherwise, so branches
           // don't draw over each other in arbitrary order.
@@ -1575,14 +1509,17 @@ export default function FrozenValley({
           }
           // Cross-fade: swap the real tree out only when the golden one has fully faded in,
           // and back in as soon as the restore fade begins.
+          let shadowChanged = false;
           if (elapsed >= restoreAt) {
             if (originalHidden) {
               restoreTreeInstances(glowingTree.index);
               originalHidden = false;
+              shadowChanged = true;
             }
           } else if (!originalHidden && elapsed >= glowInMs) {
             hideTreeInstances(glowingTree.index);
             originalHidden = true;
+            shadowChanged = true;
           }
           glowingSnowMeshes.forEach(({ part, baseMatrices }) => {
             const matrices = part.instanceMatrix.array;
@@ -1600,8 +1537,16 @@ export default function FrozenValley({
             }
             part.instanceMatrix.needsUpdate = true;
           });
-          glowLight.intensity = 48 * glowStrength;
-          renderer.shadowMap.needsUpdate = true;
+          glowLight.intensity = 18 * glowStrength;
+          if (
+            shadowChanged ||
+            (elapsed >= glowInMs &&
+              elapsed < glowInMs + dissolveMs &&
+              now - lastGlowShadowUpdate >= 500)
+          ) {
+            renderer.shadowMap.needsUpdate = true;
+            lastGlowShadowUpdate = now;
+          }
           lastGlowUpdate = now;
         }
       }
@@ -1622,8 +1567,9 @@ export default function FrozenValley({
       skyMaterial.uniforms.uFocal.value =
         0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
       skyMaterial.uniforms.uMoonDir.value.copy(moonlight.position).normalize();
+      river.renderReflection(camera, skyMaterial, [flakes, ...mistMeshes]);
       if (composer) {
-        if (bloomPass) bloomPass.strength = lerp(0.35, 0.2, glowStrengthNow);
+        if (bloomPass) bloomPass.strength = lerp(0.35, 0.16, glowStrengthNow);
         composer.render();
       } else {
         renderer.render(scene, camera);
@@ -1655,6 +1601,7 @@ export default function FrozenValley({
       bloomPass?.dispose();
       outputPass?.dispose();
       controls.dispose();
+      river.dispose();
       avalanche.dispose();
       scene.traverse((object3d) => {
         if (object3d.geometry) object3d.geometry.dispose();
@@ -1671,8 +1618,6 @@ export default function FrozenValley({
       scene.environment = null;
       environmentTarget.dispose();
       terrainTexture.dispose();
-      lakeTexture.dispose();
-      crackTexture.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       if (element.parentNode === mount) mount.removeChild(element);
@@ -1683,8 +1628,7 @@ export default function FrozenValley({
     if (api.current.flakes) api.current.flakes.visible = snow;
   }, [snow, treeCount]);
   useEffect(() => {
-    if (api.current.waterMaterial)
-      api.current.waterMaterial.emissiveIntensity = riverGlow ? 3.2 : 0.28;
+    if (api.current.river) api.current.river.setAwake(riverGlow);
   }, [riverGlow, treeCount]);
 
   return (
