@@ -5,6 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const sseClients = new Set();
+const activityHistory = [];
+const MAX_HISTORY = 50;
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -60,9 +62,63 @@ export function verifyGitHubSignature(rawBody, signatureHeader, secret) {
 }
 
 /**
+ * Build a standardized scene-action & activity payload from a GitHub webhook.
+ */
+export function buildSceneMessage(sceneAction, eventName, payload, deliveryId = "") {
+  const actor =
+    payload?.sender?.login ||
+    payload?.pusher?.name ||
+    payload?.forkee?.owner?.login ||
+    "";
+  const repo = payload?.repository?.full_name || "";
+  let title = sceneAction;
+  let detail = repo;
+
+  if (sceneAction === "avalanche") {
+    const num = payload?.issue?.number ? ` #${payload.issue.number}` : "";
+    title = `Issue Opened${num}`;
+    detail = payload?.issue?.title || repo || "Avalanche triggered";
+  } else if (sceneAction === "aurora") {
+    const num = payload?.pull_request?.number
+      ? ` #${payload.pull_request.number}`
+      : "";
+    title = `Pull Request Opened${num}`;
+    detail = payload?.pull_request?.title || repo || "Aurora illuminated";
+  } else if (sceneAction === "snow") {
+    title = "Repository Starred";
+    detail = repo || "Snowfall awakened";
+  } else if (sceneAction === "glowTree") {
+    title = "Repository Forked";
+    detail = payload?.forkee?.full_name || repo || "Golden tree glowing";
+  } else if (sceneAction === "glowRiver") {
+    const branch = payload?.ref ? payload.ref.replace(/^refs\/heads\//, "") : "";
+    const commitMsg = payload?.head_commit?.message?.split("\n")[0] || "";
+    title = branch ? `Push to ${branch}` : "New Push";
+    detail = commitMsg || repo || "Frozen river awakened";
+  }
+
+  return {
+    id: deliveryId || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    action: sceneAction,
+    event: eventName,
+    githubAction: payload?.action ?? null,
+    deliveryId,
+    title,
+    detail,
+    actor,
+    repo,
+    timestamp: Date.now(),
+  };
+}
+
+/**
  * Broadcast a scene action payload to all connected SSE listeners.
  */
 export function broadcastAction(payload) {
+  activityHistory.unshift(payload);
+  if (activityHistory.length > MAX_HISTORY) {
+    activityHistory.length = MAX_HISTORY;
+  }
   const frame = `event: scene-action\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const res of sseClients) {
     try {
@@ -179,13 +235,7 @@ async function handleWebhookRequest(req, res) {
     return;
   }
 
-  const message = {
-    action: sceneAction,
-    event: eventName,
-    githubAction: payload?.action ?? null,
-    deliveryId,
-    timestamp: Date.now(),
-  };
+  const message = buildSceneMessage(sceneAction, eventName, payload, deliveryId);
   broadcastAction(message);
   sendJson(res, 200, { ok: true, triggered: sceneAction, listeners: sseClients.size });
 }
@@ -195,9 +245,14 @@ async function handleWebhookRequest(req, res) {
  * Returns true if the request was handled.
  */
 export async function handleWebhookMiddleware(req, res) {
-  const pathname = new URL(req.url || "/", "http://localhost").pathname;
+  const parsed = new URL(req.url || "/", "http://localhost");
+  const pathname = parsed.pathname;
 
   if (pathname === "/api/events") {
+    if (parsed.searchParams.get("history") === "1") {
+      sendJson(res, 200, { ok: true, activities: activityHistory });
+      return true;
+    }
     handleSseRequest(req, res);
     return true;
   }

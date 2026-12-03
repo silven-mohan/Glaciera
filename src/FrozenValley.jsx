@@ -79,6 +79,85 @@ function createTileableNoiseTexture(THREE, size = 256, seed = 7) {
   return texture;
 }
 
+function createTileableNoiseNormalTexture(THREE, size = 256, seed = 19) {
+  const data = new Uint8Array(size * size * 4);
+  const lattice = (x, y, period, offset) => {
+    x = ((x % period) + period) % period;
+    y = ((y % period) + period) % period;
+    let value =
+      Math.imul(x, 374761393) ^
+      Math.imul(y, 668265263) ^
+      Math.imul(offset, 1274126177);
+    value = Math.imul(value ^ (value >>> 13), 1274126177);
+    value ^= value >>> 16;
+    return (value >>> 0) / 4294967296;
+  };
+  const noiseWithGrad = (u, v, period, offset) => {
+    const x = u * period;
+    const y = v * period;
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const dsx = 6 * fx * (1 - fx) * period;
+    const dsy = 6 * fy * (1 - fy) * period;
+    const a = lattice(ix, iy, period, offset);
+    const b = lattice(ix + 1, iy, period, offset);
+    const c = lattice(ix, iy + 1, period, offset);
+    const d = lattice(ix + 1, iy + 1, period, offset);
+    const k = a - b - c + d;
+    return {
+      v: a + (b - a) * sx + (c - a) * sy + k * sx * sy,
+      du: ((b - a) + k * sy) * dsx,
+      dv: ((c - a) + k * sx) * dsy,
+    };
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let amp = 0.5,
+        sum = 0,
+        total = 0,
+        du = 0,
+        dv = 0,
+        period = 4;
+      for (let oct = 0; oct < 4; oct++) {
+        const g = noiseWithGrad(x / size, y / size, period, seed + oct * 23);
+        sum += amp * g.v;
+        du += amp * g.du;
+        dv += amp * g.dv;
+        total += amp;
+        amp *= 0.5;
+        period *= 2;
+      }
+      const fine = noiseWithGrad(x / size, y / size, 32, seed + 131).v;
+      const offset = (y * size + x) * 4;
+      data[offset] = Math.round((sum / total) * 255);
+      data[offset + 1] = Math.round(
+        Math.min(1, Math.max(0, 0.5 + (du / 22) * 0.5)) * 255,
+      );
+      data[offset + 2] = Math.round(
+        Math.min(1, Math.max(0, 0.5 + (dv / 22) * 0.5)) * 255,
+      );
+      data[offset + 3] = Math.round(fine * 255);
+    }
+  }
+  const texture = new THREE.DataTexture(
+    data,
+    size,
+    size,
+    THREE.RGBAFormat,
+    THREE.UnsignedByteType,
+  );
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 // The glowing tree must be generated at the same quality as the batched prototype it replaces,
 // otherwise its branch layout / needle count differs from the tree it hides.
 const TREE_QUALITY = 0.42;
@@ -126,7 +205,8 @@ export default function FrozenValley({
     const mount = mountRef.current;
     if (!mount) return;
 
-    const pineLibrary = createPineTreeLibrary(THREE);
+    const surfaceNoiseTexture = createTileableNoiseNormalTexture(THREE, 256, 19);
+    const pineLibrary = createPineTreeLibrary(THREE, surfaceNoiseTexture);
     const { SP, build } = pineLibrary;
     const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
     const lerp = (a, b, t) => a + (b - a) * t;
@@ -178,7 +258,10 @@ export default function FrozenValley({
     const lakeW = riverHalfWidthAt;
     const height = createAlpineHeight();
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+    });
     const bloomEnabled =
       new URLSearchParams(window.location.search).get("quality") !== "low" &&
       renderer.capabilities.isWebGL2;
@@ -390,7 +473,7 @@ export default function FrozenValley({
     const moonlight = new THREE.DirectionalLight(0xcbe0ff, 0.36 * lightScale);
     moonlight.position.set(-35, 28, -125);
     moonlight.castShadow = true;
-    moonlight.shadow.mapSize.set(4096, 4096);
+    moonlight.shadow.mapSize.set(2048, 2048);
     Object.assign(moonlight.shadow.camera, {
       left: -92,
       right: 92,
@@ -446,8 +529,8 @@ export default function FrozenValley({
 
     const terrainWidth = 700,
       terrainDepth = 650,
-      terrainSegmentsX = 600,
-      terrainSegmentsZ = 550;
+      terrainSegmentsX = 300,
+      terrainSegmentsZ = 280;
     const terrainGeometry = new THREE.PlaneGeometry(
       terrainWidth,
       terrainDepth,
@@ -587,6 +670,9 @@ export default function FrozenValley({
       shader.uniforms.uMoonDir = {
         value: moonlight.position.clone().normalize(),
       };
+      shader.uniforms.uSurfaceNoise = {
+        value: surfaceNoiseTexture,
+      };
       shader.vertexShader = shader.vertexShader
         .replace(
           "#include <common>",
@@ -607,32 +693,20 @@ export default function FrozenValley({
           varying vec3 vTerrainWorldPos;
           varying vec3 vTerrainWorldNormal;
           uniform vec3 uMoonDir;
+          uniform sampler2D uSurfaceNoise;
           float tHash3(vec3 p) {
             p = fract(p * 0.3183099 + 0.1);
             p *= 17.0;
             return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
           }
-          float tNoise3(vec3 x) {
-            vec3 i = floor(x);
-            vec3 f = fract(x);
-            f = f * f * (3.0 - 2.0 * f);
-            return mix(
-              mix(mix(tHash3(i + vec3(0,0,0)), tHash3(i + vec3(1,0,0)), f.x),
-                  mix(tHash3(i + vec3(0,1,0)), tHash3(i + vec3(1,1,0)), f.x), f.y),
-              mix(mix(tHash3(i + vec3(0,0,1)), tHash3(i + vec3(1,0,1)), f.x),
-                  mix(tHash3(i + vec3(0,1,1)), tHash3(i + vec3(1,1,1)), f.x), f.y),
-              f.z
-            );
-          }
-          float tFbm3(vec3 p) {
-            float s = 0.0;
-            float a = 0.5;
-            for (int i = 0; i < 4; i++) {
-              s += a * tNoise3(p);
-              p = p * 2.07 + vec3(3.1, 1.7, 5.3);
-              a *= 0.5;
-            }
-            return s;
+          vec4 tTriSample(vec3 wp, vec3 wN, float scale) {
+            vec3 w = abs(wN);
+            w = w * w;
+            w /= max(w.x + w.y + w.z, 1e-4);
+            vec4 xz = texture2D(uSurfaceNoise, wp.xz * scale);
+            vec4 xy = texture2D(uSurfaceNoise, wp.xy * scale);
+            vec4 yz = texture2D(uSurfaceNoise, wp.yz * scale);
+            return xz * w.y + xy * w.z + yz * w.x;
           }`,
         )
         .replace(
@@ -640,9 +714,10 @@ export default function FrozenValley({
           `#include <color_fragment>
           vec3 tN = normalize(vTerrainWorldNormal);
           float tSlope = 1.0 - tN.y;
-          float tRockGrain = tFbm3(vTerrainWorldPos * vec3(0.32, 0.55, 0.32));
+          vec4 tGrainTap = tTriSample(vTerrainWorldPos, tN, 0.042);
+          float tRockGrain = mix(tGrainTap.r, tGrainTap.a, 0.3);
           float tStrata = sin(vTerrainWorldPos.y * 1.45 + vTerrainWorldPos.x * 0.18 + vTerrainWorldPos.z * 0.12 + tRockGrain * 3.8);
-          float tCrevice = 1.0 - abs(2.0 * tNoise3(vTerrainWorldPos * 0.85) - 1.0);
+          float tCrevice = 1.0 - abs(2.0 * texture2D(uSurfaceNoise, vTerrainWorldPos.xz * 0.06 + vec2(vTerrainWorldPos.y * 0.02)).a - 1.0);
           float tAlt = smoothstep(3.0, 18.0, vTerrainWorldPos.y);
           float tRockMask = smoothstep(0.24, 0.58, tSlope + tAlt * 0.16 + (0.45 - tRockGrain) * 0.25);
           // Snow settles selectively on upward strata ledges even on steep faces
@@ -651,7 +726,7 @@ export default function FrozenValley({
           vec3 tGranite = mix(vec3(0.11, 0.14, 0.20), vec3(0.25, 0.29, 0.37), tRockGrain * 0.7 + 0.3 * smoothstep(-0.6, 0.6, tStrata));
           tGranite *= 0.72 + 0.38 * smoothstep(0.15, 0.85, tCrevice);
           // Wind-sculpted sastrugi ripples on open snowfields
-          float tSastrugi = tFbm3(vec3(vTerrainWorldPos.x * 0.24 + vTerrainWorldPos.z * 0.08, vTerrainWorldPos.y * 0.15, vTerrainWorldPos.z * 0.42));
+          float tSastrugi = texture2D(uSurfaceNoise, vec2(vTerrainWorldPos.x * 0.025 + vTerrainWorldPos.z * 0.008, vTerrainWorldPos.z * 0.045)).r;
           vec3 tSnowTint = mix(vec3(0.76, 0.84, 0.94), vec3(0.95, 0.98, 1.0), smoothstep(0.25, 0.8, tSastrugi));
           diffuseColor.rgb = mix(diffuseColor.rgb * tSnowTint, tGranite, tRockMask * 0.85);
           // Subtle moonlit crystalline snow sparkle on flat/gentle snow (pinpoint crystal glints)
@@ -684,16 +759,20 @@ export default function FrozenValley({
           `#include <normal_fragment_maps>
           vec3 tNw = normalize(vTerrainWorldNormal);
           float tRockAmt = smoothstep(0.18, 0.55, 1.0 - tNw.y);
-          float tFreq = mix(0.45, 1.25, tRockAmt);
-          float tEps = 0.12;
-          float tH0 = tFbm3(vTerrainWorldPos * tFreq);
-          float tHx = tFbm3((vTerrainWorldPos + vec3(tEps, 0.0, 0.0)) * tFreq);
-          float tHy = tFbm3((vTerrainWorldPos + vec3(0.0, tEps, 0.0)) * tFreq);
-          float tHz = tFbm3((vTerrainWorldPos + vec3(0.0, 0.0, tEps)) * tFreq);
-          vec3 tGrad = vec3(tHx - tH0, tHy - tH0, tHz - tH0) / tEps;
-          float tBumpStrength = mix(0.12, 0.48, tRockAmt);
+          float tScale = mix(0.032, 0.095, tRockAmt);
+          vec3 tWeights = abs(tNw);
+          tWeights *= tWeights;
+          tWeights /= max(tWeights.x + tWeights.y + tWeights.z, 1e-4);
+          vec2 gXZ = texture2D(uSurfaceNoise, vTerrainWorldPos.xz * tScale).gb * 2.0 - 1.0;
+          vec2 gXY = texture2D(uSurfaceNoise, vTerrainWorldPos.xy * tScale).gb * 2.0 - 1.0;
+          vec2 gYZ = texture2D(uSurfaceNoise, vTerrainWorldPos.yz * tScale).gb * 2.0 - 1.0;
+          vec3 tGrad = vec3(gXZ.x, 0.0, gXZ.y) * tWeights.y
+                     + vec3(gXY.x, gXY.y, 0.0) * tWeights.z
+                     + vec3(0.0, gYZ.x, gYZ.y) * tWeights.x;
+          float tBumpStrength = mix(0.18, 0.65, tRockAmt);
           vec3 tViewGrad = (viewMatrix * vec4(tGrad, 0.0)).xyz;
-          normal = normalize(normal - tViewGrad * tBumpStrength);`,
+          vec3 tBumped = normal - tViewGrad * tBumpStrength;
+          if (dot(tBumped, tBumped) > 1e-6) normal = normalize(tBumped);`,
         );
       river.bindTerrainRiverShader(shader);
     };
@@ -941,7 +1020,8 @@ export default function FrozenValley({
       );
       const frostIndex = bankDistance < 12 ? (Math.random() < 0.5 ? 1 : 2) : 0;
       const snowIndex = Math.floor(Math.random() * snowLevels.length);
-      const variantKey = `${speciesKey}:${frostIndex}:${snowIndex}`;
+      const zone = tree.z < -40 ? 0 : tree.z < 15 ? 1 : 2;
+      const variantKey = `${speciesKey}:${frostIndex}:${snowIndex}:${zone}`;
       if (!variants.has(variantKey)) variants.set(variantKey, []);
       variants.get(variantKey).push({
         ...tree,
@@ -1039,6 +1119,7 @@ export default function FrozenValley({
         batch.count = batchIndex;
         batch.instanceMatrix.needsUpdate = true;
         if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
+        batch.computeBoundingSphere();
         // One pristine copy per batch (was: one copy per tree, plus an unused colour copy).
         batch.userData.baseMatrices = batch.instanceMatrix.array.slice();
         scene.add(batch);
@@ -1104,7 +1185,7 @@ export default function FrozenValley({
           renderer,
           new THREE.WebGLRenderTarget(1, 1, {
             type: THREE.HalfFloatType,
-            samples: 4,
+            samples: 2,
           }),
         )
       : null;
@@ -1217,21 +1298,25 @@ export default function FrozenValley({
       goldenTreeMaterial.needsUpdate = true;
       renderer.shadowMap.needsUpdate = true;
     };
+    const lastReflPos = new THREE.Vector3(Infinity, 0, 0);
+    const lastReflQuat = new THREE.Quaternion();
+    let lastReflAt = -1;
+    let lastReflGlow = -1;
     const loop = (now) => {
       frame = requestAnimationFrame(loop);
       const frameMs = Math.min(now - last, 100);
       const delta = Math.min((now - last) / 1000, 0.05);
       last = now;
       frameMsAvg += (frameMs - frameMsAvg) * 0.05;
-      if (++frameCount > 90 && now > scaleCooldownUntil) {
+      if (++frameCount > 30 && now > scaleCooldownUntil) {
         let next = renderScale;
         if (frameMsAvg > 24) {
           next = Math.max(0.6, renderScale - 0.1); // struggling: shed pixels
           goodSince = 0;
         } else if (frameMsAvg < 17.5 && renderScale < 1) {
           goodSince = goodSince || now;
-          if (now - goodSince > 5000) {
-            next = Math.min(1, renderScale + 0.05); // comfortable for 5 s: win some back
+          if (now - goodSince > 4000) {
+            next = Math.min(1, renderScale + 0.05); // comfortable for 4 s: win some back
             goodSince = now;
           }
         } else goodSince = 0;
@@ -1239,7 +1324,7 @@ export default function FrozenValley({
           renderScale = next;
           renderer.setPixelRatio(maxPixelRatio * renderScale);
           resize();
-          scaleCooldownUntil = now + 1500;
+          scaleCooldownUntil = now + 900;
         }
       }
       if (flakes.visible) {
@@ -1567,7 +1652,23 @@ export default function FrozenValley({
       skyMaterial.uniforms.uFocal.value =
         0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
       skyMaterial.uniforms.uMoonDir.value.copy(moonlight.position).normalize();
-      river.renderReflection(camera, skyMaterial, [flakes, ...mistMeshes]);
+      const cameraMovedForRefl =
+        lastReflPos.distanceToSquared(camera.position) > 1e-4 ||
+        Math.abs(lastReflQuat.dot(camera.quaternion)) < 0.99999;
+      const reflIntervalMs = transition.progress > 0.001 ? 80 : 250;
+      if (
+        lastReflAt < 0 ||
+        cameraMovedForRefl ||
+        avalanche.isActive() ||
+        Math.abs(glowStrengthNow - lastReflGlow) > 0.005 ||
+        now - lastReflAt >= reflIntervalMs
+      ) {
+        river.renderReflection(camera, skyMaterial, [flakes, ...mistMeshes]);
+        lastReflPos.copy(camera.position);
+        lastReflQuat.copy(camera.quaternion);
+        lastReflGlow = glowStrengthNow;
+        lastReflAt = now;
+      }
       if (composer) {
         if (bloomPass) bloomPass.strength = lerp(0.35, 0.16, glowStrengthNow);
         composer.render();
@@ -1615,6 +1716,7 @@ export default function FrozenValley({
       mistBaseMaterial.dispose();
       mistTexture.dispose();
       snowTexture.dispose();
+      surfaceNoiseTexture.dispose();
       scene.environment = null;
       environmentTarget.dispose();
       terrainTexture.dispose();

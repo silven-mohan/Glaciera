@@ -1,4 +1,5 @@
 import {
+  buildSceneMessage,
   mapGitHubEventToAction,
   verifyGitHubSignature,
 } from "../server/github-webhook.js";
@@ -96,13 +97,7 @@ export default async function handler(req, res) {
     });
   }
 
-  const message = {
-    action: sceneAction,
-    event: eventName,
-    githubAction: payload?.action ?? null,
-    deliveryId,
-    timestamp: Date.now(),
-  };
+  const message = buildSceneMessage(sceneAction, eventName, payload, deliveryId);
 
   try {
     const streamId = await redisCommand(

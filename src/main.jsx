@@ -1,9 +1,22 @@
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import FrozenValley from "./FrozenValley.jsx";
+import { ActivityIcon, getActivityMeta } from "./ActivityIcons.jsx";
 import "./styles.css";
 
 const TIMED_EFFECT_MS = 45_000;
+
+function formatRelativeTime(ts) {
+  if (!ts) return "just now";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 10) return "just now";
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
@@ -20,9 +33,21 @@ function ValleyExperience() {
   const [glowTreeRequest, setGlowTreeRequest] = useState(0);
   const [avalancheRequest, setAvalancheRequest] = useState(0);
   const [firstPersonMode, setFirstPersonMode] = useState(false);
+  const [activities, setActivities] = useState([]);
+  const [activityOpen, setActivityOpen] = useState(false);
   const effectTimersRef = useRef({});
 
   useEffect(() => {
+    let cancelled = false;
+    fetch("/api/events?history=1")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (!cancelled && Array.isArray(payload?.activities)) {
+          setActivities(payload.activities.slice(0, 50));
+        }
+      })
+      .catch(() => {});
+
     const timers = effectTimersRef.current;
     const activateTimed = (key, setter) => {
       setter(true);
@@ -40,6 +65,18 @@ function ValleyExperience() {
         data = JSON.parse(event.data);
       } catch {
         return;
+      }
+      if (data?.action) {
+        const entry = {
+          id: data.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          ...data,
+        };
+        setActivities((prev) => {
+          if (entry.id && prev.some((item) => item.id === entry.id)) {
+            return prev;
+          }
+          return [entry, ...prev].slice(0, 50);
+        });
       }
       switch (data?.action) {
         case "avalanche":
@@ -64,11 +101,21 @@ function ValleyExperience() {
 
     source.addEventListener("scene-action", onSceneAction);
     return () => {
+      cancelled = true;
       source.removeEventListener("scene-action", onSceneAction);
       source.close();
       Object.values(timers).forEach(clearTimeout);
     };
   }, []);
+
+  useEffect(() => {
+    if (!activityOpen) return;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setActivityOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activityOpen]);
 
   const setMoveKey = (event, code, pressed) => {
     event.preventDefault();
@@ -172,6 +219,113 @@ function ValleyExperience() {
           </div>
         </>
       )}
+      <button
+        className={`effect-toggle activity-button${activityOpen ? " is-active" : ""}`}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={activityOpen}
+        onClick={(event) => {
+          event.currentTarget.blur();
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          setActivityOpen((open) => !open);
+        }}
+      >
+        <span className="activity-button__dot" aria-hidden="true" />
+        Activity
+        {activities.length > 0 && (
+          <span className="activity-button__count">{activities.length}</span>
+        )}
+      </button>
+
+      {activityOpen && (
+        <div
+          className="activity-backdrop"
+          role="presentation"
+          onClick={() => setActivityOpen(false)}
+        >
+          <section
+            className="activity-popup"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="activity-dialog-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="activity-popup__header">
+              <div>
+                <h2 id="activity-dialog-title" className="activity-popup__title">
+                  Valley Activity
+                </h2>
+                <p className="activity-popup__subtitle">
+                  GitHub webhook events shaping the valley
+                </p>
+              </div>
+              <button
+                type="button"
+                className="activity-popup__close"
+                aria-label="Close activity popup"
+                onClick={() => setActivityOpen(false)}
+              >
+                ✕
+              </button>
+            </header>
+
+            <div className="activity-popup__body">
+              {activities.length === 0 ? (
+                <div className="activity-empty">
+                  <div className="activity-empty__icons">
+                    {["avalanche", "aurora", "snow", "glowTree", "glowRiver"].map(
+                      (action) => (
+                        <ActivityIcon key={action} action={action} size={38} />
+                      ),
+                    )}
+                  </div>
+                  <p className="activity-empty__title">No activity yet</p>
+                  <p className="activity-empty__hint">
+                    Open an issue, pull request, star, fork, or push to the repository to
+                    see events appear here.
+                  </p>
+                </div>
+              ) : (
+                <ul className="activity-list">
+                  {activities.map((item) => {
+                    const meta = getActivityMeta(item.action);
+                    return (
+                      <li key={item.id} className="activity-item">
+                        <div className="activity-item__icon">
+                          <ActivityIcon action={item.action} size={44} />
+                        </div>
+                        <div className="activity-item__content">
+                          <div className="activity-item__top">
+                            <span className="activity-item__title">
+                              {item.title || meta.label}
+                            </span>
+                            <span
+                              className="activity-item__badge"
+                              style={{ "--badge-accent": meta.accent }}
+                            >
+                              {meta.label}
+                            </span>
+                          </div>
+                          <div className="activity-item__meta">
+                            <span className="activity-item__detail">
+                              {item.detail || meta.source}
+                            </span>
+                            <span className="activity-item__time">
+                              {item.actor ? `@${item.actor} · ` : ""}
+                              {formatRelativeTime(item.timestamp)}
+                            </span>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
       <div className="effect-controls" aria-label="Scene controls">
         <button
           className={`effect-toggle${firstPersonMode ? " is-active" : ""}`}

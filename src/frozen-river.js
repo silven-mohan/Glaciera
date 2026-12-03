@@ -136,24 +136,35 @@ export function createFrozenRiver(
       float w0 = 0.040;
       c.line = (1.0 - smoothstep(w0, w0 + px * 1.3 + 0.025, e)) * (w0 / (w0 + px * 0.9));
 
-      vec2 q2 = p + (vec2(rVnoise(p * 1.25 + 1.7), rVnoise(p * 1.25 - 5.1)) - 0.5) * 0.55;
-      vec4 v2 = rVoro(q2 * 0.42);
-      float e2 = (v2.y - v2.x) / 0.42 * 0.5;
       float use2 = step(0.38, rHash12(v.zw + 9.1));
-      float w1 = 0.024;
-      c.fine = (1.0 - smoothstep(w1, w1 + px * 1.3 + 0.018, e2)) * use2 * (w1 / (w1 + px * 0.9));
+      float e2 = 9.0;
+      c.fine = 0.0;
+      vec2 v2id = vec2(0.0);
+      if (use2 > 0.5 && px < 0.25) {
+        vec2 q2 = p + (vec2(rVnoise(p * 1.25 + 1.7), rVnoise(p * 1.25 - 5.1)) - 0.5) * 0.55;
+        vec4 v2 = rVoro(q2 * 0.42);
+        e2 = (v2.y - v2.x) / 0.42 * 0.5;
+        float w1 = 0.024;
+        c.fine = (1.0 - smoothstep(w1, w1 + px * 1.3 + 0.018, e2)) * (w1 / (w1 + px * 0.9));
+        v2id = v2.zw;
+      }
 
-      vec2 q3 = p + (vec2(rVnoise(p * 2.6 + 4.1), rVnoise(p * 2.6 - 2.2)) - 0.5) * 0.25;
-      vec4 v3 = rVoro(q3 * 1.25);
-      float e3 = (v3.y - v3.x) / 1.25 * 0.5;
-      float use3 = step(0.72, rHash12(v2.zw + 4.4)) * use2;
-      float w2 = 0.012;
-      c.hair = (1.0 - smoothstep(w2, w2 + px * 1.3 + 0.010, e3)) * use3 * (w2 / (w2 + px * 0.9));
+      c.hair = 0.0;
+      if (use2 > 0.5 && px < 0.08) {
+        float use3 = step(0.72, rHash12(v2id + 4.4));
+        if (use3 > 0.5) {
+          vec2 q3 = p + (vec2(rVnoise(p * 2.6 + 4.1), rVnoise(p * 2.6 - 2.2)) - 0.5) * 0.25;
+          vec4 v3 = rVoro(q3 * 1.25);
+          float e3 = (v3.y - v3.x) / 1.25 * 0.5;
+          float w2 = 0.012;
+          c.hair = (1.0 - smoothstep(w2, w2 + px * 1.3 + 0.010, e3)) * (w2 / (w2 + px * 0.9));
+        }
+      }
 
       c.edge = e;
       c.edge2 = mix(9.0, e2, use2);
       c.id = rHash12(v.zw + 2.3);
-      c.tilt = (rHash22(v.zw + 5.7) - 0.5) * 0.09 + (rHash22(v2.zw + 1.3) - 0.5) * 0.03 * use2;
+      c.tilt = (rHash22(v.zw + 5.7) - 0.5) * 0.09 + (rHash22(v2id + 1.3) - 0.5) * 0.03 * use2 * step(px, 0.25);
       return c;
     }
   `;

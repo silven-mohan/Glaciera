@@ -37,6 +37,31 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, error: "Method Not Allowed" });
   }
 
+  const parsedUrl = new URL(req.url || "/", "http://localhost");
+  if (parsedUrl.searchParams.get("history") === "1") {
+    try {
+      const rows = await redisCommand("XREVRANGE", STREAM_KEY, "+", "-", "COUNT", "50");
+      const activities = [];
+      if (Array.isArray(rows)) {
+        for (const [id, fields] of rows) {
+          if (!Array.isArray(fields)) continue;
+          for (let i = 0; i < fields.length; i += 2) {
+            if (fields[i] === "data") {
+              try {
+                const parsed = JSON.parse(fields[i + 1]);
+                activities.push({ id, ...parsed });
+              } catch {}
+              break;
+            }
+          }
+        }
+      }
+      return res.status(200).json({ ok: true, activities });
+    } catch (err) {
+      return res.status(200).json({ ok: true, activities: [], warning: err?.message });
+    }
+  }
+
   res.writeHead(200, {
     "Content-Type": "text/event-stream; charset=utf-8",
     "Cache-Control": "no-cache, no-transform",
