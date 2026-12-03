@@ -361,11 +361,37 @@ body {
 .activity-item {
   display: flex;
   align-items: center;
+  width: 100%;
   gap: 12px;
   padding: 10px 12px;
   border: 1px solid rgba(185, 219, 255, 0.14);
   border-radius: 14px;
+  color: inherit;
   background: rgba(21, 46, 78, 0.6);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 140ms ease,
+    background 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.activity-item:hover {
+  transform: translateY(-1px);
+  border-color: rgba(162, 216, 255, 0.42);
+  background: rgba(31, 66, 108, 0.78);
+  box-shadow: 0 8px 22px rgba(4, 14, 30, 0.35);
+}
+
+.activity-item:active {
+  transform: translateY(0);
+}
+
+.activity-item:focus-visible {
+  outline: 2px solid #7fe0ff;
+  outline-offset: 2px;
 }
 
 .activity-item__icon {

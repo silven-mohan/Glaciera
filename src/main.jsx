@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useRef, useState } from "react";
+import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import FrozenValley from "./FrozenValley.jsx";
 import { ActivityIcon, getActivityMeta } from "./ActivityIcons.jsx";
@@ -37,6 +37,38 @@ function ValleyExperience() {
   const [activityOpen, setActivityOpen] = useState(false);
   const effectTimersRef = useRef({});
 
+  const triggerSceneAction = useCallback((action) => {
+    const timers = effectTimersRef.current;
+    const activateTimed = (key, setter) => {
+      setter(true);
+      if (timers[key]) clearTimeout(timers[key]);
+      timers[key] = setTimeout(() => {
+        setter(false);
+        delete timers[key];
+      }, TIMED_EFFECT_MS);
+    };
+
+    switch (action) {
+      case "avalanche":
+        setAvalancheRequest((request) => request + 1);
+        break;
+      case "aurora":
+        activateTimed("aurora", setShowAurora);
+        break;
+      case "snow":
+        activateTimed("snow", setSnow);
+        break;
+      case "glowTree":
+        setGlowTreeRequest((request) => request + 1);
+        break;
+      case "glowRiver":
+        activateTimed("glowRiver", setRiverGlow);
+        break;
+      default:
+        break;
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     fetch("/api/events?history=1")
@@ -49,15 +81,6 @@ function ValleyExperience() {
       .catch(() => {});
 
     const timers = effectTimersRef.current;
-    const activateTimed = (key, setter) => {
-      setter(true);
-      if (timers[key]) clearTimeout(timers[key]);
-      timers[key] = setTimeout(() => {
-        setter(false);
-        delete timers[key];
-      }, TIMED_EFFECT_MS);
-    };
-
     const source = new EventSource("/api/events");
     const onSceneAction = (event) => {
       let data;
@@ -78,25 +101,7 @@ function ValleyExperience() {
           return [entry, ...prev].slice(0, 50);
         });
       }
-      switch (data?.action) {
-        case "avalanche":
-          setAvalancheRequest((request) => request + 1);
-          break;
-        case "aurora":
-          activateTimed("aurora", setShowAurora);
-          break;
-        case "snow":
-          activateTimed("snow", setSnow);
-          break;
-        case "glowTree":
-          setGlowTreeRequest((request) => request + 1);
-          break;
-        case "glowRiver":
-          activateTimed("glowRiver", setRiverGlow);
-          break;
-        default:
-          break;
-      }
+      triggerSceneAction(data?.action);
     };
 
     source.addEventListener("scene-action", onSceneAction);
@@ -106,7 +111,12 @@ function ValleyExperience() {
       source.close();
       Object.values(timers).forEach(clearTimeout);
     };
-  }, []);
+  }, [triggerSceneAction]);
+
+  const replayActivity = (item) => {
+    triggerSceneAction(item.action);
+    setActivityOpen(false);
+  };
 
   useEffect(() => {
     if (!activityOpen) return;
@@ -256,7 +266,7 @@ function ValleyExperience() {
                   Valley Activity
                 </h2>
                 <p className="activity-popup__subtitle">
-                  GitHub webhook events shaping the valley
+                  Click any event to replay it in the valley
                 </p>
               </div>
               <button
@@ -290,32 +300,39 @@ function ValleyExperience() {
                   {activities.map((item) => {
                     const meta = getActivityMeta(item.action);
                     return (
-                      <li key={item.id} className="activity-item">
-                        <div className="activity-item__icon">
-                          <ActivityIcon action={item.action} size={44} />
-                        </div>
-                        <div className="activity-item__content">
-                          <div className="activity-item__top">
-                            <span className="activity-item__title">
-                              {item.title || meta.label}
-                            </span>
-                            <span
-                              className="activity-item__badge"
-                              style={{ "--badge-accent": meta.accent }}
-                            >
-                              {meta.label}
-                            </span>
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          className="activity-item"
+                          onClick={() => replayActivity(item)}
+                          title={`Replay ${meta.label}`}
+                        >
+                          <div className="activity-item__icon">
+                            <ActivityIcon action={item.action} size={44} />
                           </div>
-                          <div className="activity-item__meta">
-                            <span className="activity-item__detail">
-                              {item.detail || meta.source}
-                            </span>
-                            <span className="activity-item__time">
-                              {item.actor ? `@${item.actor} · ` : ""}
-                              {formatRelativeTime(item.timestamp)}
-                            </span>
+                          <div className="activity-item__content">
+                            <div className="activity-item__top">
+                              <span className="activity-item__title">
+                                {item.title || meta.label}
+                              </span>
+                              <span
+                                className="activity-item__badge"
+                                style={{ "--badge-accent": meta.accent }}
+                              >
+                                {meta.label}
+                              </span>
+                            </div>
+                            <div className="activity-item__meta">
+                              <span className="activity-item__detail">
+                                {item.detail || meta.source}
+                              </span>
+                              <span className="activity-item__time">
+                                {item.actor ? `@${item.actor} · ` : ""}
+                                {formatRelativeTime(item.timestamp)}
+                              </span>
+                            </div>
                           </div>
-                        </div>
+                        </button>
                       </li>
                     );
                   })}
